@@ -3,13 +3,18 @@ package com.example.ui.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.exp
 import kotlin.math.sin
 
 class SoundEngine {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
     private var isEnabled = true
 
     fun setEnabled(enabled: Boolean) {
@@ -18,15 +23,18 @@ class SoundEngine {
 
     private fun playTone(frequency: Double, durationMs: Int, amplitude: Double = 0.5, type: ToneType = ToneType.GLASS) {
         if (!isEnabled) return
-        GlobalScope.launch(Dispatchers.IO) {
+        scope.launch {
+            var audioTrack: AudioTrack? = null
             try {
                 val sampleRate = 22050
                 val numSamples = (sampleRate * durationMs) / 1000
-                val bufferSize = maxOf(numSamples * 2, AudioTrack.getMinBufferSize(
+                val minBuf = AudioTrack.getMinBufferSize(
                     sampleRate,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
-                ))
+                )
+                if (minBuf <= 0 || numSamples <= 0) return@launch
+                val bufferSize = maxOf(numSamples * 2, minBuf)
                 val buffer = ByteArray(bufferSize)
 
                 for (i in 0 until numSamples) {
@@ -57,7 +65,7 @@ class SoundEngine {
                     }
                 }
 
-                val audioTrack = AudioTrack.Builder()
+                audioTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -77,11 +85,18 @@ class SoundEngine {
 
                 audioTrack.write(buffer, 0, buffer.size)
                 audioTrack.play()
-                Thread.sleep(durationMs.toLong() + 20)
-                audioTrack.stop()
-                audioTrack.release()
-            } catch (_: Exception) {
-                // Safe fallback for restricted audio environments
+                delay(durationMs.toLong() + 20)
+                try {
+                    audioTrack.stop()
+                } catch (_: Exception) {
+                }
+            } catch (_: Throwable) {
+                // Safe fallback for headless/restricted audio environments
+            } finally {
+                try {
+                    audioTrack?.release()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -104,8 +119,8 @@ class SoundEngine {
 
     fun playSuccess() {
         playTone(2093.0, 120, 0.6, ToneType.GLASS)
-        GlobalScope.launch(Dispatchers.IO) {
-            Thread.sleep(80)
+        scope.launch {
+            delay(80)
             playTone(3136.0, 180, 0.6, ToneType.GLASS)
         }
     }

@@ -9,6 +9,10 @@ import com.example.ui.ScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * Isolated persistent memory store for a single OSC mode (MK6, MS, or SFC).
+ * Handles missing, malformed, or type-mismatched SharedPreferences values safely.
+ */
 open class ModePreferencesManager(context: Context, private val variant: CannonOriginVariant) {
     private val fileName = when (variant) {
         CannonOriginVariant.OSC_MK6 -> "osc_mk6_prefs"
@@ -17,62 +21,94 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
     }
     private val prefs: SharedPreferences = context.getSharedPreferences(fileName, Context.MODE_PRIVATE)
 
+    private fun safeDouble(key: String, default: Double): Double {
+        return try {
+            if (!prefs.contains(key)) return default
+            val raw = prefs.getFloat(key, default.toFloat()).toDouble()
+            if (raw.isFinite()) raw else default
+        } catch (_: Exception) {
+            default
+        }
+    }
+
+    private fun putSafeDouble(key: String, value: Double, default: Double) {
+        val safe = if (value.isFinite()) value else default
+        prefs.edit().putFloat(key, safe.toFloat()).apply()
+    }
+
+    private fun safeInt(key: String, default: Int): Int {
+        return try {
+            if (!prefs.contains(key)) return default
+            prefs.getInt(key, default)
+        } catch (_: Exception) {
+            default
+        }
+    }
+
+    private fun safeString(key: String, default: String): String {
+        return try {
+            prefs.getString(key, default) ?: default
+        } catch (_: Exception) {
+            default
+        }
+    }
+
     var originX: Double
-        get() = prefs.getFloat(KEY_ORIGIN_X, 0.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_ORIGIN_X, value.toFloat()).apply()
+        get() = safeDouble(KEY_ORIGIN_X, 0.0)
+        set(value) = putSafeDouble(KEY_ORIGIN_X, value, 0.0)
 
     var originY: Double
-        get() = prefs.getFloat(KEY_ORIGIN_Y, 64.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_ORIGIN_Y, value.toFloat()).apply()
+        get() = safeDouble(KEY_ORIGIN_Y, 64.0)
+        set(value) = putSafeDouble(KEY_ORIGIN_Y, value, 64.0)
 
     var originZ: Double
-        get() = prefs.getFloat(KEY_ORIGIN_Z, 0.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_ORIGIN_Z, value.toFloat()).apply()
+        get() = safeDouble(KEY_ORIGIN_Z, 0.0)
+        set(value) = putSafeDouble(KEY_ORIGIN_Z, value, 0.0)
 
     var targetX: Double
-        get() = prefs.getFloat(KEY_TARGET_X, if (variant == CannonOriginVariant.OSC_SFC) 100.0f else 1024.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_TARGET_X, value.toFloat()).apply()
+        get() = safeDouble(KEY_TARGET_X, if (variant == CannonOriginVariant.OSC_SFC) 100.0 else 1024.0)
+        set(value) = putSafeDouble(KEY_TARGET_X, value, if (variant == CannonOriginVariant.OSC_SFC) 100.0 else 1024.0)
 
     var targetY: Double
-        get() = prefs.getFloat(KEY_TARGET_Y, 68.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_TARGET_Y, value.toFloat()).apply()
+        get() = safeDouble(KEY_TARGET_Y, 68.0)
+        set(value) = putSafeDouble(KEY_TARGET_Y, value, 68.0)
 
     var targetZ: Double
-        get() = prefs.getFloat(KEY_TARGET_Z, if (variant == CannonOriginVariant.OSC_SFC) 100.0f else -2048.0f).toDouble()
-        set(value) = prefs.edit().putFloat(KEY_TARGET_Z, value.toFloat()).apply()
+        get() = safeDouble(KEY_TARGET_Z, if (variant == CannonOriginVariant.OSC_SFC) 100.0 else -2048.0)
+        set(value) = putSafeDouble(KEY_TARGET_Z, value, if (variant == CannonOriginVariant.OSC_SFC) 100.0 else -2048.0)
 
     var targetName: String
-        get() = prefs.getString(KEY_TARGET_NAME, "Target 1") ?: "Target 1"
+        get() = safeString(KEY_TARGET_NAME, "Target 1")
         set(value) = prefs.edit().putString(KEY_TARGET_NAME, value).apply()
 
     var passcode: Int
-        get() = prefs.getInt(KEY_PASSCODE, 940)
+        get() = safeInt(KEY_PASSCODE, 940)
         set(value) = prefs.edit().putInt(KEY_PASSCODE, value).apply()
 
     var fireMode: FireMode
         get() {
-            val id = prefs.getString(KEY_FIRE_MODE, FireMode.NUKE.id)
+            val id = safeString(KEY_FIRE_MODE, FireMode.NUKE.id)
             return FireMode.entries.find { it.id == id } ?: FireMode.NUKE
         }
         set(value) = prefs.edit().putString(KEY_FIRE_MODE, value.id).apply()
 
     var nukeSize: Int
-        get() = prefs.getInt(KEY_NUKE_SIZE, if (variant == CannonOriginVariant.OSC_SFC) 16 else 10)
+        get() = safeInt(KEY_NUKE_SIZE, if (variant == CannonOriginVariant.OSC_SFC) 16 else 10)
         set(value) = prefs.edit().putInt(KEY_NUKE_SIZE, value).apply()
 
     var stabDepth: Int
-        get() = prefs.getInt(KEY_STAB_DEPTH, 10)
+        get() = safeInt(KEY_STAB_DEPTH, 10)
         set(value) = prefs.edit().putInt(KEY_STAB_DEPTH, value).apply()
 
     var magazineSlot: Int
-        get() = prefs.getInt(KEY_MAGAZINE_SLOT, 0)
+        get() = safeInt(KEY_MAGAZINE_SLOT, 0)
         set(value) = prefs.edit().putInt(KEY_MAGAZINE_SLOT, value).apply()
 
     var screenMode: ScreenMode
         get() {
-            val id = prefs.getString(KEY_SCREEN_MODE, ScreenMode.INPUT.name)
+            val id = safeString(KEY_SCREEN_MODE, ScreenMode.INPUT.name)
             return try {
-                ScreenMode.valueOf(id ?: ScreenMode.INPUT.name)
+                ScreenMode.valueOf(id)
             } catch (_: Exception) {
                 ScreenMode.INPUT
             }
@@ -80,7 +116,12 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
         set(value) = prefs.edit().putString(KEY_SCREEN_MODE, value.name).apply()
 
     fun getHistory(): List<FiringHistoryEntry> {
-        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
+        val raw = try {
+            prefs.getString(KEY_HISTORY, null)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+
         return try {
             val array = JSONArray(raw)
             buildList {
@@ -90,23 +131,31 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
                         ?: variant
                     val mode = FireMode.entries.find { it.id == obj.optString("fireMode") }
                         ?: FireMode.NUKE
+                    val ox = obj.optDouble("originX", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    val oy = obj.optDouble("originY", 64.0).takeIf { it.isFinite() } ?: 64.0
+                    val oz = obj.optDouble("originZ", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    val tx = obj.optDouble("targetX", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    val ty = obj.optDouble("targetY", 68.0).takeIf { it.isFinite() } ?: 68.0
+                    val tz = obj.optDouble("targetZ", -2048.0).takeIf { it.isFinite() } ?: -2048.0
+                    val dist = obj.optDouble("distance", 0.0).takeIf { it.isFinite() } ?: 0.0
+                    val azm = obj.optDouble("azimuthDegrees", 0.0).takeIf { it.isFinite() } ?: 0.0
                     add(
                         FiringHistoryEntry(
                             id = obj.optLong("id", System.currentTimeMillis() - i),
                             cannonVariant = v,
                             fireMode = mode,
-                            originX = obj.optDouble("originX", 0.0),
-                            originY = obj.optDouble("originY", 64.0),
-                            originZ = obj.optDouble("originZ", 0.0),
-                            targetX = obj.optDouble("targetX", 0.0),
-                            targetY = obj.optDouble("targetY", 68.0),
-                            targetZ = obj.optDouble("targetZ", -2048.0),
+                            originX = ox,
+                            originY = oy,
+                            originZ = oz,
+                            targetX = tx,
+                            targetY = ty,
+                            targetZ = tz,
                             passcode = obj.optInt("passcode", 940),
                             nukeSize = obj.optInt("nukeSize", 10),
                             stabDepth = obj.optInt("stabDepth", 10),
                             magazineSlot = obj.optInt("magazineSlot", 0),
-                            distance = obj.optDouble("distance", 0.0),
-                            azimuthDegrees = obj.optDouble("azimuthDegrees", 0.0),
+                            distance = dist,
+                            azimuthDegrees = azm,
                             totalTnt = obj.optInt("totalTnt", 0),
                             timeEstimate = obj.optString("timeEstimate", "00:00:00")
                         )
@@ -128,6 +177,10 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
     fun clearHistory(): List<FiringHistoryEntry> {
         prefs.edit().remove(KEY_HISTORY).apply()
         return emptyList()
+    }
+
+    fun resetToDefaults() {
+        prefs.edit().clear().apply()
     }
 
     private fun saveHistory(entries: List<FiringHistoryEntry>) {
@@ -179,3 +232,26 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
 class MK6Memory(context: Context) : ModePreferencesManager(context, CannonOriginVariant.OSC_MK6)
 class MSMemory(context: Context) : ModePreferencesManager(context, CannonOriginVariant.OSC_MS)
 class SFMemory(context: Context) : ModePreferencesManager(context, CannonOriginVariant.OSC_SFC)
+
+/**
+ * Isolated top-level app selector store. Holds ONLY which OSC variant selector was last active,
+ * keeping all mode calculations, inputs, and history strictly isolated inside their mode stores.
+ */
+class SelectorPreferences(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("osc_selector_prefs", Context.MODE_PRIVATE)
+
+    var activeVariant: CannonOriginVariant
+        get() {
+            val id = try {
+                prefs.getString(KEY_ACTIVE_VARIANT, CannonOriginVariant.OSC_MK6.id)
+            } catch (_: Exception) {
+                CannonOriginVariant.OSC_MK6.id
+            }
+            return CannonOriginVariant.entries.find { it.id == id } ?: CannonOriginVariant.OSC_MK6
+        }
+        set(value) = prefs.edit().putString(KEY_ACTIVE_VARIANT, value.id).apply()
+
+    companion object {
+        private const val KEY_ACTIVE_VARIANT = "active_cannon_variant"
+    }
+}

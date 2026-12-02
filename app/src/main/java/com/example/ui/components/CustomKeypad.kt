@@ -8,12 +8,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Check
@@ -40,12 +41,16 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.haptics.rememberHapticFeedbackManager
+import com.example.ui.haptics.HapticEventType
+import com.example.ui.haptics.liquidGlassClickable
 import com.example.ui.theme.*
 import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 enum class ActiveField(val label: String, val allowsNegative: Boolean, val allowsDecimal: Boolean) {
@@ -74,8 +79,7 @@ fun CustomKeypad(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val hapticManager = rememberHapticFeedbackManager()
-
+    val metrics = LocalPopupMetrics.current
     var traySize by remember { mutableStateOf(IntSize.Zero) }
     var trayPointer by remember { mutableStateOf<Offset?>(null) }
     var isTrayTouched by remember { mutableStateOf(false) }
@@ -134,11 +138,21 @@ fun CustomKeypad(
     ) {
         if (activeField == null) return@AnimatedVisibility
 
-        val trayShape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        val trayShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val rowHeight = when {
+            metrics.isVeryCompactHeight -> 34.dp
+            metrics.isCompactHeight -> 40.dp
+            else -> 50.dp
+        }
+        val spacing = if (metrics.isCompactHeight) 5.dp else 8.dp
+        val verticalPad = if (metrics.isCompactHeight) 8.dp else 12.dp
+        val horizontalPad = if (metrics.isCompactWidth) 10.dp else 14.dp
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .heightIn(max = (metrics.maxHeight * 0.58f).coerceAtLeast(160.dp))
                 .onSizeChanged { traySize = it }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -174,8 +188,9 @@ fun CustomKeypad(
                 .drawBehind {
                     val w = size.width
                     val h = size.height
+                    if (w <= 1f || h <= 1f) return@drawBehind
 
-                    // Live touch-reactive internal glass reflection field
+                    val trayRadius = (w * 0.68f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -184,50 +199,55 @@ fun CustomKeypad(
                                 Color.Transparent
                             ),
                             center = animatedTrayTouch,
-                            radius = w * 0.68f
+                            radius = trayRadius
                         ),
-                        radius = w * 0.68f,
+                        radius = trayRadius,
                         center = animatedTrayTouch
                     )
 
-                    // Animated gliding top optical horizon glint + touch-following catchlight
                     val shimmerX = w * (0.5f + 0.34f * sin(horizonPhase))
                     val glintCenterX = if (isTrayTouched) animatedTrayTouch.x else shimmerX
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Crimson.copy(alpha = 0.6f),
-                                HighlightWhite.copy(alpha = 0.85f + 0.15f * trayGlow),
-                                LiveRed.copy(alpha = 0.9f),
-                                HighlightWhite.copy(alpha = 0.75f),
-                                Color.Transparent
+                    val glintHalf = (w * 0.45f).coerceAtLeast(1f)
+                    val inset = min(24.dp.toPx(), w * 0.2f)
+                    if (w - inset > inset + 1f) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Crimson.copy(alpha = 0.6f),
+                                    HighlightWhite.copy(alpha = 0.85f + 0.15f * trayGlow),
+                                    LiveRed.copy(alpha = 0.9f),
+                                    HighlightWhite.copy(alpha = 0.75f),
+                                    Color.Transparent
+                                ),
+                                startX = glintCenterX - glintHalf,
+                                endX = glintCenterX + glintHalf
                             ),
-                            startX = glintCenterX - w * 0.45f,
-                            endX = glintCenterX + w * 0.45f
-                        ),
-                        start = Offset(24.dp.toPx(), 1.2.dp.toPx()),
-                        end = Offset(w - 24.dp.toPx(), 1.2.dp.toPx()),
-                        strokeWidth = 1.8.dp.toPx()
-                    )
+                            start = Offset(inset, 1.2.dp.toPx()),
+                            end = Offset(max(w - inset, inset + 1f), 1.2.dp.toPx()),
+                            strokeWidth = 1.8.dp.toPx()
+                        )
+                    }
 
-                    // Subtle side chromatic edge refraction
-                    drawLine(
-                        brush = Brush.verticalGradient(
-                            listOf(HighlightWhite.copy(alpha = 0.3f), LiveRed.copy(alpha = 0.4f), Color.Transparent)
-                        ),
-                        start = Offset(1.dp.toPx(), 24.dp.toPx()),
-                        end = Offset(1.dp.toPx(), h),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                    drawLine(
-                        brush = Brush.verticalGradient(
-                            listOf(HighlightWhite.copy(alpha = 0.3f), LiveRed.copy(alpha = 0.4f), Color.Transparent)
-                        ),
-                        start = Offset(w - 1.dp.toPx(), 24.dp.toPx()),
-                        end = Offset(w - 1.dp.toPx(), h),
-                        strokeWidth = 1.dp.toPx()
-                    )
+                    val sideTop = min(24.dp.toPx(), h * 0.3f)
+                    if (h > sideTop + 1f) {
+                        drawLine(
+                            brush = Brush.verticalGradient(
+                                listOf(HighlightWhite.copy(alpha = 0.3f), LiveRed.copy(alpha = 0.4f), Color.Transparent)
+                            ),
+                            start = Offset(1.dp.toPx(), sideTop),
+                            end = Offset(1.dp.toPx(), h),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                        drawLine(
+                            brush = Brush.verticalGradient(
+                                listOf(HighlightWhite.copy(alpha = 0.3f), LiveRed.copy(alpha = 0.4f), Color.Transparent)
+                            ),
+                            start = Offset(w - 1.dp.toPx(), sideTop),
+                            end = Offset(w - 1.dp.toPx(), h),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
                 }
                 .border(
                     width = 1.dp,
@@ -241,14 +261,18 @@ fun CustomKeypad(
                     shape = trayShape
                 )
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = horizontalPad, vertical = verticalPad)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 // Sleek Top Drag / Optical Handle
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 10.dp)
+                        .padding(bottom = if (metrics.isCompactHeight) 6.dp else 10.dp)
                         .width(42.dp)
                         .height(3.5.dp)
                         .clip(CircleShape)
@@ -268,7 +292,7 @@ fun CustomKeypad(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = if (metrics.isCompactHeight) 8.dp else 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -278,7 +302,10 @@ fun CustomKeypad(
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0xCC030305))
                             .border(0.8.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(
+                                horizontal = if (metrics.isCompactWidth) 8.dp else 12.dp,
+                                vertical = if (metrics.isCompactHeight) 5.dp else 7.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -292,34 +319,32 @@ fun CustomKeypad(
                             Text(
                                 text = activeField.label.uppercase(),
                                 style = OscTextStyles.MicroLabel,
-                                fontSize = 9.sp,
-                                color = LiveRed
+                                fontSize = if (metrics.isVeryNarrowWidth) 8.sp else 9.sp,
+                                color = LiveRed,
+                                maxLines = 1
                             )
                             Text(
                                 text = if (currentValue.isEmpty()) "0" else currentValue,
                                 style = OscTextStyles.NumericHero,
-                                fontSize = 20.sp,
+                                fontSize = if (metrics.isCompactHeight) 16.sp else 20.sp,
                                 color = HighlightWhite,
                                 maxLines = 1
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LiquidKeySmall(
                             modifier = Modifier.testTag("keypad_prev_field"),
-                            onClick = {
-                                hapticManager.performKeyTap()
-                                onPreviousField()
-                            }
+                            onClick = onPreviousField
                         ) {
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowUp,
                                 contentDescription = "Previous Field",
                                 tint = HighlightWhite,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
@@ -327,33 +352,21 @@ fun CustomKeypad(
 
                         LiquidKeySmall(
                             modifier = Modifier.testTag("keypad_next_field"),
-                            onClick = {
-                                hapticManager.performKeyTap()
-                                onNextField()
-                            }
+                            onClick = onNextField
                         ) {
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Next Field",
                                 tint = HighlightWhite,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
 
-                        LiquidDoneButton(
-                            onClick = {
-                                hapticManager.performKeyTap()
-                                onDismiss()
-                            }
-                        )
+                        LiquidDoneButton(onClick = onDismiss)
                     }
                 }
-
-                // Optical Key Deck Container
-                val rowHeight = 50.dp
-                val spacing = 8.dp
 
                 // Row 1: 1, 2, 3, +/-
                 Row(
@@ -361,15 +374,12 @@ fun CustomKeypad(
                     horizontalArrangement = Arrangement.spacedBy(spacing)
                 ) {
                     LiquidNumKey("1", Modifier.weight(1f).height(rowHeight).testTag("keypad_1")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("1")
                     }
                     LiquidNumKey("2", Modifier.weight(1f).height(rowHeight).testTag("keypad_2")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("2")
                     }
                     LiquidNumKey("3", Modifier.weight(1f).height(rowHeight).testTag("keypad_3")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("3")
                     }
                     LiquidNumKey(
@@ -378,7 +388,6 @@ fun CustomKeypad(
                         isAction = true,
                         enabled = activeField.allowsNegative
                     ) {
-                        hapticManager.performKeyTap()
                         onToggleSign()
                     }
                 }
@@ -391,15 +400,12 @@ fun CustomKeypad(
                     horizontalArrangement = Arrangement.spacedBy(spacing)
                 ) {
                     LiquidNumKey("4", Modifier.weight(1f).height(rowHeight).testTag("keypad_4")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("4")
                     }
                     LiquidNumKey("5", Modifier.weight(1f).height(rowHeight).testTag("keypad_5")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("5")
                     }
                     LiquidNumKey("6", Modifier.weight(1f).height(rowHeight).testTag("keypad_6")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("6")
                     }
                     LiquidIconKey(
@@ -408,7 +414,6 @@ fun CustomKeypad(
                         modifier = Modifier.weight(1f).height(rowHeight).testTag("keypad_backspace"),
                         isAction = true
                     ) {
-                        hapticManager.performKeyTap()
                         onBackspace()
                     }
                 }
@@ -421,15 +426,12 @@ fun CustomKeypad(
                     horizontalArrangement = Arrangement.spacedBy(spacing)
                 ) {
                     LiquidNumKey("7", Modifier.weight(1f).height(rowHeight).testTag("keypad_7")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("7")
                     }
                     LiquidNumKey("8", Modifier.weight(1f).height(rowHeight).testTag("keypad_8")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("8")
                     }
                     LiquidNumKey("9", Modifier.weight(1f).height(rowHeight).testTag("keypad_9")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("9")
                     }
                     LiquidNumKey(
@@ -437,7 +439,6 @@ fun CustomKeypad(
                         modifier = Modifier.weight(1f).height(rowHeight).testTag("keypad_clear"),
                         isAction = true
                     ) {
-                        hapticManager.performKeyTap()
                         onClear()
                     }
                 }
@@ -454,15 +455,12 @@ fun CustomKeypad(
                         modifier = Modifier.weight(1f).height(rowHeight).testTag("keypad_dot"),
                         enabled = activeField.allowsDecimal
                     ) {
-                        hapticManager.performKeyTap()
                         onDigitPress(".")
                     }
                     LiquidNumKey("0", Modifier.weight(1f).height(rowHeight).testTag("keypad_0")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("0")
                     }
                     LiquidNumKey("00", Modifier.weight(1f).height(rowHeight).testTag("keypad_00")) {
-                        hapticManager.performKeyTap()
                         onDigitPress("00")
                     }
                     LiquidNumKey(
@@ -470,7 +468,6 @@ fun CustomKeypad(
                         modifier = Modifier.weight(1f).height(rowHeight).testTag("keypad_snap16"),
                         isAction = true
                     ) {
-                        hapticManager.performKeyTap()
                         val num = currentValue.toIntOrNull() ?: 0
                         val rounded = if (num % 16 == 0) num + 16 else Math.round(num / 16.0f) * 16
                         onClear()
@@ -484,6 +481,7 @@ fun CustomKeypad(
 
 @Composable
 private fun LiquidDoneButton(onClick: () -> Unit) {
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -502,16 +500,18 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
             }
             .testTag("keypad_done")
             .clip(shape)
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = LiveRed),
+                role = Role.Button,
+                tapHapticType = HapticEventType.KEY_TAP,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .heightIn(min = 38.dp)
+                .heightIn(min = 36.dp)
                 .shadow(12.dp, shape, spotColor = LiveRed.copy(alpha = 0.75f))
                 .clip(shape)
                 .background(
@@ -520,14 +520,19 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                     )
                 )
                 .drawBehind {
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.7f), Color.Transparent)
-                        ),
-                        start = Offset(10.dp.toPx(), 1.dp.toPx()),
-                        end = Offset(size.width - 10.dp.toPx(), 1.dp.toPx()),
-                        strokeWidth = 1.dp.toPx()
-                    )
+                    val w = size.width
+                    if (w <= 1f || size.height <= 1f) return@drawBehind
+                    val inset = min(10.dp.toPx(), w * 0.25f)
+                    if (w - inset > inset + 1f) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.7f), Color.Transparent)
+                            ),
+                            start = Offset(inset, 1.dp.toPx()),
+                            end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
                 }
                 .border(
                     width = 1.dp,
@@ -536,7 +541,7 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                     ),
                     shape = shape
                 )
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = if (metrics.isVeryNarrowWidth) 9.dp else 14.dp, vertical = 7.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -544,14 +549,16 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                     imageVector = Icons.Default.Check,
                     contentDescription = "Done",
                     tint = HighlightWhite,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "DONE",
-                    style = OscTextStyles.MicroLabel,
-                    color = HighlightWhite
-                )
+                if (!metrics.isVeryNarrowWidth) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "DONE",
+                        style = OscTextStyles.MicroLabel,
+                        color = HighlightWhite
+                    )
+                }
             }
         }
     }
@@ -565,6 +572,7 @@ private fun LiquidNumKey(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -581,7 +589,7 @@ private fun LiquidNumKey(
         label = "KeyGlow"
     )
 
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     val textColor = when {
         !enabled -> MutedText.copy(alpha = 0.42f)
         isAction -> LiveRed
@@ -613,10 +621,10 @@ private fun LiquidNumKey(
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                val r = 16.dp.toPx()
+                if (w <= 1f || h <= 1f) return@drawBehind
+                val r = 14.dp.toPx()
 
                 if (enabled) {
-                    // Curved upper liquid glass meniscus highlight
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -625,23 +633,23 @@ private fun LiquidNumKey(
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = h * 0.50f
+                            endY = (h * 0.50f).coerceAtLeast(1f)
                         ),
                         cornerRadius = CornerRadius(r, r)
                     )
 
-                    // Inner depth bottom shadow
+                    val bottomStart = (h * 0.55f).coerceAtMost(h - 1f)
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, AmoledBlack.copy(alpha = 0.65f)),
-                            startY = h * 0.55f,
+                            startY = bottomStart,
                             endY = h
                         ),
                         cornerRadius = CornerRadius(r, r)
                     )
 
-                    // Radial specular press flash
                     if (glow > 0.01f) {
+                        val keyRadius = (w * 0.68f).coerceAtLeast(1f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
@@ -650,28 +658,29 @@ private fun LiquidNumKey(
                                     Color.Transparent
                                 ),
                                 center = Offset(w * 0.5f, h * 0.5f),
-                                radius = w * 0.68f
+                                radius = keyRadius
                             ),
-                            radius = w * 0.68f,
+                            radius = keyRadius,
                             center = Offset(w * 0.5f, h * 0.5f)
                         )
                     }
 
-                    // Top optical catchlight hairline
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                Color.Transparent,
-                                HighlightWhite.copy(alpha = 0.55f + 0.35f * glow),
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(10.dp.toPx(), 1.dp.toPx()),
-                        end = Offset(w - 10.dp.toPx(), 1.dp.toPx()),
-                        strokeWidth = 1.dp.toPx()
-                    )
+                    val inset = min(10.dp.toPx(), w * 0.25f)
+                    if (w - inset > inset + 1f) {
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    HighlightWhite.copy(alpha = 0.55f + 0.35f * glow),
+                                    Color.Transparent
+                                )
+                            ),
+                            start = Offset(inset, 1.dp.toPx()),
+                            end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
 
-                    // Fresnel & chromatic rim
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = if (isAction) {
@@ -693,20 +702,23 @@ private fun LiquidNumKey(
                     )
                 }
             }
-            .clickable(
+            .liquidGlassClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = ripple(color = if (isAction) LiveRed else HighlightWhite),
+                role = Role.Button,
+                tapHapticType = HapticEventType.KEY_TAP,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
+        val baseSize = if (text.length > 2) 13.sp else 18.sp
+        val fontSize = if (metrics.isCompactHeight) (baseSize.value - 2f).sp else baseSize
         Text(
             text = text,
-            style = OscTextStyles.NumericInput.copy(
-                fontSize = if (text.length > 2) 14.sp else 19.sp
-            ),
-            color = textColor
+            style = OscTextStyles.NumericInput.copy(fontSize = fontSize),
+            color = textColor,
+            maxLines = 1
         )
     }
 }
@@ -731,7 +743,7 @@ private fun LiquidIconKey(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "IconKeyGlow"
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = modifier
@@ -751,14 +763,19 @@ private fun LiquidIconKey(
                 )
             )
             .drawBehind {
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.55f + 0.35f * glow), Color.Transparent)
-                    ),
-                    start = Offset(10.dp.toPx(), 1.dp.toPx()),
-                    end = Offset(size.width - 10.dp.toPx(), 1.dp.toPx()),
-                    strokeWidth = 1.dp.toPx()
-                )
+                val w = size.width
+                if (w <= 1f || size.height <= 1f) return@drawBehind
+                val inset = min(10.dp.toPx(), w * 0.25f)
+                if (w - inset > inset + 1f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.55f + 0.35f * glow), Color.Transparent)
+                        ),
+                        start = Offset(inset, 1.dp.toPx()),
+                        end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
             }
             .border(
                 width = (0.9f + 0.3f * glow).dp,
@@ -767,9 +784,11 @@ private fun LiquidIconKey(
                 ),
                 shape = shape
             )
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = LiveRed),
+                role = Role.Button,
+                tapHapticType = HapticEventType.KEY_TAP,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
@@ -778,7 +797,7 @@ private fun LiquidIconKey(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = LiveRed,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
     }
 }
@@ -806,16 +825,18 @@ private fun LiquidKeySmall(
                 scaleY = scale
             }
             .clip(shape)
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = HighlightWhite),
+                role = Role.Button,
+                tapHapticType = HapticEventType.KEY_TAP,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(36.dp)
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(Color(0xD91A1A22), Color(0xEE09090D))))
                 .border(

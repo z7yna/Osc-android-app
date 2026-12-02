@@ -1,14 +1,11 @@
 package com.example.ui.components
 
-import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -30,12 +27,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.ui.haptics.liquidGlassClickable
 import com.example.ui.theme.*
 import kotlin.math.PI
 import kotlin.math.cos
@@ -152,7 +148,6 @@ fun AmoledRedAtmosphereBackground(
 
     val roots = remember {
         listOf(
-            // 1. Upper-left descending main root
             RootBranchSpec(
                 startNorm = Offset(-0.04f, 0.06f),
                 dirAngleRad = 0.72f,
@@ -169,7 +164,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.78f, -0.35f, 0.30f, 3.6f)
                 )
             ),
-            // 2. Top-center descending taproot
             RootBranchSpec(
                 startNorm = Offset(0.46f, -0.04f),
                 dirAngleRad = 1.48f,
@@ -185,7 +179,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.68f, 0.48f, 0.36f, 2.1f)
                 )
             ),
-            // 3. Upper-right sweeping root
             RootBranchSpec(
                 startNorm = Offset(1.04f, 0.14f),
                 dirAngleRad = 2.48f,
@@ -202,7 +195,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.80f, 0.34f, 0.26f, 4.3f)
                 )
             ),
-            // 4. Mid-left creeping root
             RootBranchSpec(
                 startNorm = Offset(-0.04f, 0.50f),
                 dirAngleRad = 0.26f,
@@ -218,7 +210,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.66f, -0.45f, 0.34f, 4.1f)
                 )
             ),
-            // 5. Mid-right high tendril
             RootBranchSpec(
                 startNorm = Offset(1.04f, 0.36f),
                 dirAngleRad = 2.86f,
@@ -234,7 +225,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.70f, -0.38f, 0.32f, 4.8f)
                 )
             ),
-            // 6. Mid-right descending root
             RootBranchSpec(
                 startNorm = Offset(1.03f, 0.58f),
                 dirAngleRad = 2.66f,
@@ -250,7 +240,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.64f, 0.38f, 0.34f, 0.4f)
                 )
             ),
-            // 7. Bottom-left rising root
             RootBranchSpec(
                 startNorm = Offset(0.14f, 1.04f),
                 dirAngleRad = -1.18f,
@@ -266,7 +255,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.68f, -0.42f, 0.33f, 1.2f)
                 )
             ),
-            // 8. Bottom-center ascending root
             RootBranchSpec(
                 startNorm = Offset(0.52f, 1.04f),
                 dirAngleRad = -1.62f,
@@ -282,7 +270,6 @@ fun AmoledRedAtmosphereBackground(
                     SubRootSpec(0.65f, 0.46f, 0.35f, 4.4f)
                 )
             ),
-            // 9. Bottom-right rising root
             RootBranchSpec(
                 startNorm = Offset(0.84f, 1.04f),
                 dirAngleRad = -1.96f,
@@ -309,7 +296,9 @@ fun AmoledRedAtmosphereBackground(
     ) {
         val w = size.width
         val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
         val diag = min(w, h) * 1.15f
+        if (diag <= 1f) return@Canvas
         val parallaxY = (scrollProgress.coerceIn(0f, 1.5f) - 0.5f) * h * 0.08f
 
         roots.forEach { root ->
@@ -335,6 +324,7 @@ private fun DrawScope.drawMovingLiveRedRoot(
 ) {
     val start = Offset(root.startNorm.x * canvasW, root.startNorm.y * canvasH - parallaxY)
     val totalLen = root.lengthNorm * scaleLength
+    if (totalLen <= 2f) return
     val cosA = cos(root.dirAngleRad)
     val sinA = sin(root.dirAngleRad)
     val perpX = -sinA
@@ -347,7 +337,6 @@ private fun DrawScope.drawMovingLiveRedRoot(
     for (i in 0..steps) {
         val t = i.toFloat() / steps.toFloat()
         val dist = totalLen * t
-        // Taper sway at root base, amplify organically toward living tips
         val wave = sin(t * root.waveFreq * PI.toFloat() - animTime * root.speed + root.phase)
         val sway = ampPx * (0.25f + 0.95f * t) * wave
         val px = start.x + cosA * dist + perpX * sway
@@ -359,37 +348,36 @@ private fun DrawScope.drawMovingLiveRedRoot(
     val tipPoint = trunkPoints.last()
     val pulse = 0.72f + 0.28f * sin(animTime * root.speed * 1.3f + root.phase)
 
-    // Tight Live Red (#FF1744) optical root glow confined strictly to the root vein
-    drawPath(
-        path = trunkPath,
-        brush = Brush.linearGradient(
-            colors = listOf(
-                LiveRed.copy(alpha = root.baseAlpha * 0.28f * pulse),
-                LiveRed.copy(alpha = root.baseAlpha * 0.16f * pulse),
-                Color.Transparent
+    if ((tipPoint - start).getDistance() > 1f) {
+        drawPath(
+            path = trunkPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    LiveRed.copy(alpha = root.baseAlpha * 0.28f * pulse),
+                    LiveRed.copy(alpha = root.baseAlpha * 0.16f * pulse),
+                    Color.Transparent
+                ),
+                start = start,
+                end = tipPoint
             ),
-            start = start,
-            end = tipPoint
-        ),
-        style = Stroke(width = (root.baseStrokeDp * 3.2f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    )
+            style = Stroke(width = (root.baseStrokeDp * 3.2f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
 
-    // Crisp Live Red (#FF1744) moving root core
-    drawPath(
-        path = trunkPath,
-        brush = Brush.linearGradient(
-            colors = listOf(
-                LiveRed.copy(alpha = root.baseAlpha * 0.95f * pulse),
-                LiveRed.copy(alpha = root.baseAlpha * 0.65f * pulse),
-                LiveRed.copy(alpha = 0.08f)
+        drawPath(
+            path = trunkPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    LiveRed.copy(alpha = root.baseAlpha * 0.95f * pulse),
+                    LiveRed.copy(alpha = root.baseAlpha * 0.65f * pulse),
+                    LiveRed.copy(alpha = 0.08f)
+                ),
+                start = start,
+                end = tipPoint
             ),
-            start = start,
-            end = tipPoint
-        ),
-        style = Stroke(width = root.baseStrokeDp.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    )
+            style = Stroke(width = root.baseStrokeDp.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
 
-    // Forking secondary root tendrils
     root.subBranches.forEach { sub ->
         val attachIdx = (sub.attachT * steps).toInt().coerceIn(1, steps - 1)
         val branchStart = trunkPoints[attachIdx]
@@ -399,6 +387,7 @@ private fun DrawScope.drawMovingLiveRedRoot(
         val bPerpX = -bSin
         val bPerpY = bCos
         val branchLen = totalLen * sub.lengthFraction
+        if (branchLen <= 1f) return@forEach
 
         val subSteps = 10
         val subPoints = ArrayList<Offset>(subSteps + 1)
@@ -419,31 +408,33 @@ private fun DrawScope.drawMovingLiveRedRoot(
         val subTip = subPoints.last()
         val subStroke = root.baseStrokeDp * 0.62f
 
-        drawPath(
-            path = subPath,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    LiveRed.copy(alpha = root.baseAlpha * 0.22f * pulse),
-                    Color.Transparent
+        if ((subTip - branchStart).getDistance() > 1f) {
+            drawPath(
+                path = subPath,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        LiveRed.copy(alpha = root.baseAlpha * 0.22f * pulse),
+                        Color.Transparent
+                    ),
+                    start = branchStart,
+                    end = subTip
                 ),
-                start = branchStart,
-                end = subTip
-            ),
-            style = Stroke(width = (subStroke * 3.0f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+                style = Stroke(width = (subStroke * 3.0f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
 
-        drawPath(
-            path = subPath,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    LiveRed.copy(alpha = root.baseAlpha * 0.80f * pulse),
-                    LiveRed.copy(alpha = 0.05f)
+            drawPath(
+                path = subPath,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        LiveRed.copy(alpha = root.baseAlpha * 0.80f * pulse),
+                        LiveRed.copy(alpha = 0.05f)
+                    ),
+                    start = branchStart,
+                    end = subTip
                 ),
-                start = branchStart,
-                end = subTip
-            ),
-            style = Stroke(width = subStroke.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+                style = Stroke(width = subStroke.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
     }
 }
 
@@ -525,7 +516,11 @@ fun LiquidGlassSurface(
 
     val glassShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            RuntimeShader(LIQUID_GLASS_SURFACE_SHADER_SRC)
+            try {
+                RuntimeShader(LIQUID_GLASS_SURFACE_SHADER_SRC)
+            } catch (_: Throwable) {
+                null
+            }
         } else {
             null
         }
@@ -571,9 +566,13 @@ fun LiquidGlassSurface(
             .drawWithContent {
                 val w = size.width
                 val h = size.height
+                if (w <= 1f || h <= 1f) {
+                    drawContent()
+                    return@drawWithContent
+                }
 
-                // Touch-reactive internal red light scattering
                 val scatterAlpha = 0.04f + 0.08f * highlightFactor + 0.10f * touchGlow
+                val scatterRadius = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -582,21 +581,27 @@ fun LiquidGlassSurface(
                             Color.Transparent
                         ),
                         center = animatedTouchPos,
-                        radius = maxOf(w, h) * 0.65f
+                        radius = scatterRadius
                     ),
-                    radius = maxOf(w, h) * 0.65f,
+                    radius = scatterRadius,
                     center = animatedTouchPos
                 )
 
-                // Optical refraction & touch-reactive specular sheen
+                var renderedShader = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null) {
-                    glassShader.setFloatUniform("uResolution", w, h)
-                    glassShader.setFloatUniform("uTouch", animatedTouchPos.x, animatedTouchPos.y)
-                    glassShader.setFloatUniform("uTouchGlow", touchGlow)
-                    glassShader.setFloatUniform("uHighlight", highlightFactor)
-                    glassShader.setFloatUniform("uTime", glassTime)
-                    drawRect(brush = ShaderBrush(glassShader))
-                } else {
+                    try {
+                        glassShader.setFloatUniform("uResolution", w, h)
+                        glassShader.setFloatUniform("uTouch", animatedTouchPos.x, animatedTouchPos.y)
+                        glassShader.setFloatUniform("uTouchGlow", touchGlow)
+                        glassShader.setFloatUniform("uHighlight", highlightFactor)
+                        glassShader.setFloatUniform("uTime", glassTime)
+                        drawRect(brush = ShaderBrush(glassShader))
+                        renderedShader = true
+                    } catch (_: Throwable) {
+                        renderedShader = false
+                    }
+                }
+                if (!renderedShader) {
                     drawFallbackOpticalLayers(
                         touchPos = animatedTouchPos,
                         touchGlow = touchGlow,
@@ -605,7 +610,6 @@ fun LiquidGlassSurface(
                     )
                 }
 
-                // Inner depth shadow rim
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -620,7 +624,6 @@ fun LiquidGlassSurface(
 
                 drawContent()
 
-                // Fresnel highlight + controlled chromatic edge
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
@@ -630,28 +633,32 @@ fun LiquidGlassSurface(
                             DeepRed.copy(alpha = 0.55f)
                         ),
                         start = Offset(0f, 0f),
-                        end = Offset(w * 0.65f, h)
+                        end = Offset((w * 0.65f).coerceAtLeast(1f), h)
                     ),
                     cornerRadius = CornerRadius(cornerPx, cornerPx),
                     style = Stroke(width = (1.0f + 0.35f * highlightFactor).dp.toPx())
                 )
 
                 val glintCenterX = animatedTouchPos.x.coerceIn(w * 0.15f, w * 0.85f)
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            HighlightWhite.copy(alpha = 0.52f + 0.3f * touchGlow),
-                            HighlightWhite.copy(alpha = 0.70f + 0.25f * touchGlow),
-                            Color.Transparent
+                val glintHalf = (w * 0.42f).coerceAtLeast(1f)
+                val lineInset = min(cornerPx * 0.6f, w * 0.3f)
+                if (w - lineInset > lineInset + 1f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                HighlightWhite.copy(alpha = 0.52f + 0.3f * touchGlow),
+                                HighlightWhite.copy(alpha = 0.70f + 0.25f * touchGlow),
+                                Color.Transparent
+                            ),
+                            startX = glintCenterX - glintHalf,
+                            endX = glintCenterX + glintHalf
                         ),
-                        startX = glintCenterX - w * 0.42f,
-                        endX = glintCenterX + w * 0.42f
-                    ),
-                    start = Offset(cornerPx * 0.6f, 1.dp.toPx()),
-                    end = Offset(w - cornerPx * 0.6f, 1.dp.toPx()),
-                    strokeWidth = 1.35.dp.toPx()
-                )
+                        start = Offset(lineInset, 1.dp.toPx()),
+                        end = Offset(w - lineInset, 1.dp.toPx()),
+                        strokeWidth = 1.35.dp.toPx()
+                    )
+                }
             }
             .padding(contentPadding),
         content = content
@@ -666,6 +673,7 @@ private fun DrawScope.drawFallbackOpticalLayers(
 ) {
     val w = size.width
     val h = size.height
+    if (w <= 1f || h <= 1f) return
 
     drawRoundRect(
         brush = Brush.verticalGradient(
@@ -675,11 +683,12 @@ private fun DrawScope.drawFallbackOpticalLayers(
                 Color.Transparent
             ),
             startY = 0f,
-            endY = h * 0.48f
+            endY = (h * 0.48f).coerceAtLeast(1f)
         ),
         cornerRadius = CornerRadius(cornerPx, cornerPx)
     )
 
+    val touchRadius = (min(w, h) * (0.55f + 0.2f * highlightFactor)).coerceAtLeast(1f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -688,9 +697,9 @@ private fun DrawScope.drawFallbackOpticalLayers(
                 Color.Transparent
             ),
             center = touchPos,
-            radius = min(w, h) * (0.55f + 0.2f * highlightFactor)
+            radius = touchRadius
         ),
-        radius = min(w, h) * (0.55f + 0.2f * highlightFactor),
+        radius = touchRadius,
         center = touchPos
     )
 }
@@ -707,7 +716,6 @@ fun LiquidCircularPlayButton(
     orbDiameter: Dp = 56.dp,
     caption: String? = null
 ) {
-    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var touchOffset by remember { mutableStateOf<Offset?>(null) }
@@ -756,18 +764,6 @@ fun LiquidCircularPlayButton(
         label = "PlayOrbSpecular"
     )
 
-    val blurModifier = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.graphicsLayer {
-                renderEffect = AndroidRenderEffect
-                    .createBlurEffect(20f, 20f, Shader.TileMode.DECAL)
-                    .asComposeRenderEffect()
-            }
-        } else {
-            Modifier
-        }
-    }
-
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -776,20 +772,22 @@ fun LiquidCircularPlayButton(
             modifier = Modifier.size(orbDiameter + 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Tight localized crimson rim aura right around the orb (keeps AMOLED background pure black)
+            // Soft crimson rim aura without RenderEffect offscreen buffer instability
             Box(
                 modifier = Modifier
-                    .size(orbDiameter + 6.dp)
-                    .then(blurModifier)
+                    .size(orbDiameter + 10.dp)
                     .drawBehind {
-                        val glowAlpha = if (enabled) 0.40f * auraPulse + 0.20f * touchGlow else 0.08f
+                        val r = (size.minDimension / 2f).coerceAtLeast(1f)
+                        if (size.width <= 1f || size.height <= 1f) return@drawBehind
+                        val glowAlpha = if (enabled) 0.34f * auraPulse + 0.18f * touchGlow else 0.08f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
                                     LiveRed.copy(alpha = glowAlpha),
-                                    Crimson.copy(alpha = glowAlpha * 0.5f),
+                                    Crimson.copy(alpha = glowAlpha * 0.45f),
                                     Color.Transparent
-                                )
+                                ),
+                                radius = r
                             )
                         )
                     }
@@ -845,18 +843,17 @@ fun LiquidCircularPlayButton(
                             }
                         )
                     )
-                    .clickable(
+                    .liquidGlassClickable(
                         enabled = enabled,
                         interactionSource = interactionSource,
                         indication = ripple(bounded = true, color = LiveRed),
                         role = Role.Button,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onClick()
-                        }
+                        tapHapticType = null, // CALCULATION_SUCCESS haptic is emitted once by ViewModel on click
+                        onClick = onClick
                     )
                     .drawBehind {
                         val r = size.minDimension / 2f
+                        if (r <= 2f) return@drawBehind
                         val c = Offset(size.width / 2f, size.height / 2f)
 
                         if (enabled) {
@@ -868,7 +865,7 @@ fun LiquidCircularPlayButton(
                                         Color.Transparent
                                     ),
                                     center = c,
-                                    radius = r * 0.92f
+                                    radius = (r * 0.92f).coerceAtLeast(1f)
                                 ),
                                 radius = r * 0.92f,
                                 center = c
@@ -883,7 +880,7 @@ fun LiquidCircularPlayButton(
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = size.height * 0.56f
+                                endY = (size.height * 0.56f).coerceAtLeast(1f)
                             ),
                             radius = r * 0.94f,
                             center = c
@@ -897,7 +894,7 @@ fun LiquidCircularPlayButton(
                                     Color.Transparent
                                 ),
                                 center = activeSpecular,
-                                radius = r * 0.72f
+                                radius = (r * 0.72f).coerceAtLeast(1f)
                             ),
                             radius = r * 0.72f,
                             center = activeSpecular
@@ -937,7 +934,7 @@ fun LiquidCircularPlayButton(
                                     },
                                     center = c
                                 ),
-                                radius = r - 1.dp.toPx(),
+                                radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
                                 center = c,
                                 style = Stroke(width = 1.4.dp.toPx())
                             )

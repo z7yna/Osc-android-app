@@ -6,6 +6,7 @@ import com.example.data.MK6Memory
 import com.example.data.MSMemory
 import com.example.data.ModePreferencesManager
 import com.example.data.SFMemory
+import com.example.data.SelectorPreferences
 import com.example.domain.*
 import com.example.ui.components.ActiveField
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,6 +31,7 @@ enum class HapticEvent {
 data class FireControlUiState(
     val screenMode: ScreenMode = ScreenMode.INPUT,
     val activeField: ActiveField? = null,
+    val isPasscodeDrawerOpen: Boolean = false,
     val cannonVariant: CannonOriginVariant = CannonOriginVariant.OSC_MK6,
     val fireMode: FireMode = FireMode.NUKE,
     val targetName: String = "Target 1",
@@ -50,16 +52,16 @@ data class FireControlUiState(
 ) {
     val origin: Coordinates
         get() = Coordinates(
-            x = originXStr.toDoubleOrNull() ?: 0.0,
-            y = originYStr.toDoubleOrNull() ?: 64.0,
-            z = originZStr.toDoubleOrNull() ?: 0.0
+            x = originXStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
+            y = originYStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 64.0,
+            z = originZStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
         )
 
     val target: Coordinates
         get() = Coordinates(
-            x = targetXStr.toDoubleOrNull() ?: 0.0,
-            y = targetYStr.toDoubleOrNull() ?: 68.0,
-            z = targetZStr.toDoubleOrNull() ?: 0.0
+            x = targetXStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
+            y = targetYStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 68.0,
+            z = targetZStr.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
         )
 
     val passcode: Int
@@ -97,6 +99,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     private val mk6Memory = MK6Memory(application)
     private val msMemory = MSMemory(application)
     private val sfMemory = SFMemory(application)
+    private val selectorPrefs = SelectorPreferences(application)
 
     private fun getMemoryForVariant(variant: CannonOriginVariant): ModePreferencesManager {
         return when (variant) {
@@ -106,7 +109,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private val _uiState = MutableStateFlow(loadStateForVariant(CannonOriginVariant.OSC_MK6))
+    private val _uiState = MutableStateFlow(loadStateForVariant(selectorPrefs.activeVariant))
     val uiState: StateFlow<FireControlUiState> = _uiState.asStateFlow()
 
     private val _hapticEvents = MutableSharedFlow<HapticEvent>(extraBufferCapacity = 4)
@@ -118,22 +121,72 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun loadStateForVariant(variant: CannonOriginVariant): FireControlUiState {
         val mem = getMemoryForVariant(variant)
-        return FireControlUiState(
+        val draft = FireControlUiState(
             cannonVariant = variant,
             fireMode = mem.fireMode,
             targetName = mem.targetName,
-            originXStr = mem.originX.toInt().toString(),
-            originYStr = mem.originY.toInt().toString(),
-            originZStr = mem.originZ.toInt().toString(),
-            targetXStr = mem.targetX.toInt().toString(),
-            targetYStr = mem.targetY.toInt().toString(),
-            targetZStr = mem.targetZ.toInt().toString(),
+            originXStr = formatCoordString(mem.originX),
+            originYStr = formatCoordString(mem.originY),
+            originZStr = formatCoordString(mem.originZ),
+            targetXStr = formatCoordString(mem.targetX),
+            targetYStr = formatCoordString(mem.targetY),
+            targetZStr = formatCoordString(mem.targetZ),
             passcodeStr = mem.passcode.toString(),
             nukeSizeStr = mem.nukeSize.toString(),
             stabDepthStr = mem.stabDepth.toString(),
             magazineSlotStr = mem.magazineSlot.toString(),
             screenMode = mem.screenMode,
             history = mem.getHistory()
+        )
+
+        val validation = try {
+            OscCalculatorEngine.validate(
+                origin = draft.origin,
+                target = draft.target,
+                fireMode = draft.fireMode,
+                nukeSize = draft.nukeSize,
+                stabDepth = draft.stabDepth,
+                magazineSlot = draft.effectiveMagazineSlot,
+                passcode = draft.passcode,
+                cannonOrigin = variant
+            )
+        } catch (_: Exception) {
+            ValidationResult(false, listOf("Invalid saved configuration"))
+        }
+
+        // Prevent startup black screen: if RESULTS was saved on disk without an in-memory
+        // CalculationResult, safely recompute it or fall back to INPUT screen.
+        var restoredScreen = draft.screenMode
+        var restoredResult: CalculationResult? = null
+        if (restoredScreen == ScreenMode.RESULTS) {
+            if (validation.isValid) {
+                restoredResult = try {
+                    OscCalculatorEngine.calculate(
+                        origin = draft.origin,
+                        targetCoords = draft.target,
+                        fireMode = draft.fireMode,
+                        nukeSize = draft.nukeSize,
+                        stabDepth = draft.stabDepth,
+                        magazineSlot = draft.effectiveMagazineSlot,
+                        passcode = draft.passcode,
+                        cannonOrigin = variant
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (restoredResult == null) {
+                restoredScreen = ScreenMode.INPUT
+                mem.screenMode = ScreenMode.INPUT
+            }
+        }
+
+        return draft.copy(
+            screenMode = restoredScreen,
+            calculationResult = restoredResult,
+            validationResult = validation,
+            activeField = null,
+            isPasscodeDrawerOpen = false
         )
     }
 
@@ -155,12 +208,36 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         mem.screenMode = state.screenMode
     }
 
+    /**
+     * Opens or switches input field keypad, guaranteeing mutual exclusion with Passcode Drawer.
+     */
     fun selectField(field: ActiveField?) {
-        _uiState.update { it.copy(activeField = field) }
+        _uiState.update {
+            it.copy(
+                activeField = field,
+                isPasscodeDrawerOpen = if (field != null) false else it.isPasscodeDrawerOpen
+            )
+        }
     }
 
     fun dismissKeypad() {
         _uiState.update { it.copy(activeField = null) }
+    }
+
+    /**
+     * Opens Passcode Drawer, guaranteeing mutual exclusion with keypad and text focus.
+     */
+    fun openPasscodeDrawer() {
+        _uiState.update {
+            it.copy(
+                activeField = null,
+                isPasscodeDrawerOpen = true
+            )
+        }
+    }
+
+    fun dismissPasscodeDrawer() {
+        _uiState.update { it.copy(isPasscodeDrawerOpen = false) }
     }
 
     private fun visibleFields(state: FireControlUiState): List<ActiveField> {
@@ -192,7 +269,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         val fields = visibleFields(state)
         val idx = fields.indexOf(current)
         val nextIndex = if (idx == -1) 0 else (idx + 1) % fields.size
-        _uiState.update { it.copy(activeField = fields[nextIndex]) }
+        _uiState.update { it.copy(activeField = fields[nextIndex], isPasscodeDrawerOpen = false) }
     }
 
     fun previousField() {
@@ -201,7 +278,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         val fields = visibleFields(state)
         val idx = fields.indexOf(current)
         val prevIndex = if (idx <= 0) fields.size - 1 else idx - 1
-        _uiState.update { it.copy(activeField = fields[prevIndex]) }
+        _uiState.update { it.copy(activeField = fields[prevIndex], isPasscodeDrawerOpen = false) }
     }
 
     fun onDigitPress(digit: String) {
@@ -271,10 +348,23 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setCannonVariant(variant: CannonOriginVariant) {
+        if (variant == _uiState.value.cannonVariant) {
+            _uiState.update { it.copy(activeField = null, isPasscodeDrawerOpen = false) }
+            return
+        }
         saveCurrentStateToMemory()
+        selectorPrefs.activeVariant = variant
         val loadedState = loadStateForVariant(variant)
         _uiState.update { loadedState }
         recomputeValidation()
+    }
+
+    fun resetModeMemory(variant: CannonOriginVariant) {
+        getMemoryForVariant(variant).resetToDefaults()
+        if (_uiState.value.cannonVariant == variant) {
+            _uiState.update { loadStateForVariant(variant) }
+            recomputeValidation()
+        }
     }
 
     fun setFireMode(mode: FireMode) {
@@ -284,22 +374,28 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setPasscode(code: Int) {
-        dismissKeypad()
-        _uiState.update { it.copy(passcodeStr = code.toString()) }
+        _uiState.update {
+            it.copy(
+                passcodeStr = code.toString(),
+                activeField = null,
+                isPasscodeDrawerOpen = false
+            )
+        }
         saveCurrentStateToMemory()
-        _hapticEvents.tryEmit(HapticEvent.HISTORY_SELECTED)
         recomputeValidation()
     }
 
     fun setNukeSize(size: Int) {
-        dismissKeypad()
-        _uiState.update { it.copy(nukeSizeStr = size.toString()) }
+        _uiState.update {
+            it.copy(
+                nukeSizeStr = size.toString(),
+                activeField = null,
+                isPasscodeDrawerOpen = false
+            )
+        }
         saveCurrentStateToMemory()
-        _hapticEvents.tryEmit(HapticEvent.HISTORY_SELECTED)
         recomputeValidation()
     }
-
-
 
     fun setTargetName(name: String) {
         _uiState.update { it.copy(targetName = name) }
@@ -309,9 +405,9 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     fun setOriginPreset(origin: Coordinates) {
         _uiState.update {
             it.copy(
-                originXStr = origin.x.toInt().toString(),
-                originYStr = origin.y.toInt().toString(),
-                originZStr = origin.z.toInt().toString()
+                originXStr = formatCoordString(origin.x),
+                originYStr = formatCoordString(origin.y),
+                originZStr = formatCoordString(origin.z)
             )
         }
         saveCurrentStateToMemory()
@@ -320,21 +416,25 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun recomputeValidation() {
         val state = _uiState.value
-        val validation = OscCalculatorEngine.validate(
-            origin = state.origin,
-            target = state.target,
-            fireMode = state.fireMode,
-            nukeSize = state.nukeSize,
-            stabDepth = state.stabDepth,
-            magazineSlot = state.effectiveMagazineSlot,
-            passcode = state.passcode,
-            cannonOrigin = state.cannonVariant
-        )
+        val validation = try {
+            OscCalculatorEngine.validate(
+                origin = state.origin,
+                target = state.target,
+                fireMode = state.fireMode,
+                nukeSize = state.nukeSize,
+                stabDepth = state.stabDepth,
+                magazineSlot = state.effectiveMagazineSlot,
+                passcode = state.passcode,
+                cannonOrigin = state.cannonVariant
+            )
+        } catch (e: Exception) {
+            ValidationResult(false, listOf(e.message ?: "Invalid parameters"))
+        }
         _uiState.update { it.copy(validationResult = validation) }
     }
 
     fun calculateSolution() {
-        dismissKeypad()
+        _uiState.update { it.copy(activeField = null, isPasscodeDrawerOpen = false) }
         val state = _uiState.value
         val usedMagazineSlot = state.effectiveMagazineSlot
         val validation = OscCalculatorEngine.validate(
@@ -414,7 +514,6 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun applyHistoryEntry(entry: FiringHistoryEntry) {
-        dismissKeypad()
         val mem = getMemoryForVariant(entry.cannonVariant)
         mem.fireMode = entry.fireMode
         mem.originX = entry.originX
@@ -427,8 +526,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         mem.nukeSize = entry.nukeSize
         mem.stabDepth = entry.stabDepth
         mem.magazineSlot = entry.magazineSlot
-
-        _hapticEvents.tryEmit(HapticEvent.HISTORY_SELECTED)
+        mem.screenMode = ScreenMode.INPUT
 
         if (entry.cannonVariant != _uiState.value.cannonVariant) {
             setCannonVariant(entry.cannonVariant)
@@ -437,6 +535,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 activeField = null,
+                isPasscodeDrawerOpen = false,
                 fireMode = entry.fireMode,
                 originXStr = formatCoordString(entry.originX),
                 originYStr = formatCoordString(entry.originY),
@@ -464,6 +563,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun formatCoordString(value: Double): String {
+        if (!value.isFinite()) return "0"
         return if (value % 1.0 == 0.0) {
             value.toInt().toString()
         } else {
@@ -472,13 +572,24 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun openHistory() {
-        dismissKeypad()
-        _uiState.update { it.copy(screenMode = ScreenMode.HISTORY) }
+        _uiState.update {
+            it.copy(
+                activeField = null,
+                isPasscodeDrawerOpen = false,
+                screenMode = ScreenMode.HISTORY
+            )
+        }
         saveCurrentStateToMemory()
     }
 
     fun returnToInputs() {
-        _uiState.update { it.copy(screenMode = ScreenMode.INPUT) }
+        _uiState.update {
+            it.copy(
+                activeField = null,
+                isPasscodeDrawerOpen = false,
+                screenMode = ScreenMode.INPUT
+            )
+        }
         saveCurrentStateToMemory()
     }
 }

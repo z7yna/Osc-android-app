@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,7 +11,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -40,10 +38,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +54,11 @@ import com.example.domain.FiringHistoryEntry
 import com.example.domain.SFC_PAYLOAD_SIZES
 import com.example.ui.FireControlUiState
 import com.example.ui.components.*
+import com.example.ui.haptics.HapticEventType
+import com.example.ui.haptics.liquidGlassClickable
 import com.example.ui.theme.*
+import kotlin.math.max
+import kotlin.math.min
 
 @Composable
 fun InputScreen(
@@ -64,6 +67,8 @@ fun InputScreen(
     onSetCannonVariant: (CannonOriginVariant) -> Unit,
     onSetFireMode: (FireMode) -> Unit,
     onSetOriginPreset: (Coordinates) -> Unit,
+    onOpenPasscodeDrawer: () -> Unit,
+    onDismissPasscodeDrawer: () -> Unit,
     onSetPasscode: (Int) -> Unit,
     onSetNukeSize: (Int) -> Unit,
     onCalculate: () -> Unit,
@@ -72,8 +77,10 @@ fun InputScreen(
     modifier: Modifier = Modifier,
     onScrollProgressChanged: (Float) -> Unit = {}
 ) {
+    val metrics = LocalPopupMetrics.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
-    var showPasscodeDrawer by remember { mutableStateOf(false) }
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -97,11 +104,10 @@ fun InputScreen(
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
-                .padding(top = 8.dp, bottom = if (state.activeField != null) 320.dp else 36.dp),
+                .padding(horizontal = metrics.horizontalPadding)
+                .padding(top = 8.dp, bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Optical Header with Top-Right Circular PLAY Calculate Button & History Trigger
             AppHeader(
                 selectedVariant = state.cannonVariant,
                 canCalculate = state.validationResult.isValid,
@@ -111,40 +117,49 @@ fun InputScreen(
                 onOpenHistory = onOpenHistory
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // Cannon Origin Card
             CannonOriginCard(
                 state = state,
-                onSelectField = onSelectField,
+                onSelectField = { field ->
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    onSelectField(field)
+                },
                 onSetPreset = onSetOriginPreset,
-                onOpenPasscodePicker = { showPasscodeDrawer = true }
+                onOpenPasscodePicker = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    onOpenPasscodeDrawer()
+                }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // Target Coordinates Card
             TargetCard(
                 state = state,
-                onSelectField = onSelectField,
+                onSelectField = { field ->
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    onSelectField(field)
+                },
                 onSetFireMode = onSetFireMode,
                 onSetNukeSize = onSetNukeSize
             )
 
-            // Animated Validation Warnings Glass Banner
             AnimatedVisibility(
                 visible = !state.validationResult.isValid,
                 enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
                 exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
             ) {
                 Column {
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     ValidationErrorPanel(errors = state.validationResult.errors)
                 }
             }
 
-            // Recent Firing History Quick-Access Strip (up to 5 stored)
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
+
             RecentHistoryStripCard(
                 history = state.history,
                 onOpenHistory = onOpenHistory,
@@ -152,14 +167,12 @@ fun InputScreen(
             )
         }
 
-        // Passcode Picker iOS 26 Glass Bottom Sheet
+        // Passcode Picker iOS 26 Glass Bottom Sheet — mutually exclusive with keypad/IME via ViewModel
         PasscodePickerBottomSheet(
-            isVisible = showPasscodeDrawer,
+            isVisible = state.isPasscodeDrawerOpen,
             currentPasscode = state.passcode,
-            onSelectPasscode = { code ->
-                onSetPasscode(code)
-            },
-            onDismiss = { showPasscodeDrawer = false }
+            onSelectPasscode = onSetPasscode,
+            onDismiss = onDismissPasscodeDrawer
         )
     }
 }
@@ -173,13 +186,12 @@ private fun AppHeader(
     onCalculate: () -> Unit,
     onOpenHistory: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val metrics = LocalPopupMetrics.current
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Row: Brand Identity (left) + History & Calculate Play Orb (top-right corner)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -189,9 +201,10 @@ private fun AppHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
+                val emblemSize = if (metrics.isCompactWidth) 32.dp else 38.dp
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(emblemSize)
                         .shadow(14.dp, CircleShape, spotColor = LiveRed.copy(alpha = 0.65f))
                         .clip(CircleShape)
                         .background(
@@ -216,56 +229,54 @@ private fun AppHeader(
                         imageVector = Icons.Default.GpsFixed,
                         contentDescription = "OSC Fire Control Emblem",
                         tint = HighlightWhite,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(if (metrics.isCompactWidth) 16.dp else 19.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(if (metrics.isCompactWidth) 7.dp else 10.dp))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "OSC FIRE CONTROL",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = if (metrics.isVeryNarrowWidth) 13.sp else if (metrics.isCompactWidth) 15.sp else MaterialTheme.typography.titleLarge.fontSize
+                        ),
                         color = HighlightWhite,
-                        letterSpacing = 1.2.sp,
+                        letterSpacing = if (metrics.isCompactWidth) 0.6.sp else 1.2.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "ORBITAL STRIKE · MK 6",
+                        text = "ORBITAL STRIKE · ${selectedVariant.displayName.uppercase()}",
                         style = OscTextStyles.MicroLabel,
-                        fontSize = 9.sp,
-                        color = LiveRed
+                        fontSize = if (metrics.isVeryNarrowWidth) 8.sp else 9.sp,
+                        color = LiveRed,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 2.dp else 4.dp)
             ) {
-                // History Button
                 HeaderHistoryButton(
                     count = historyCount,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenHistory()
-                    }
+                    onClick = onOpenHistory
                 )
 
-                // Top-Right Corner Circular PLAY Calculate Button
                 LiquidCircularPlayButton(
                     onClick = onCalculate,
                     enabled = canCalculate,
-                    orbDiameter = 54.dp,
+                    orbDiameter = if (metrics.isCompactWidth) 46.dp else 54.dp,
                     caption = null
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 8.dp else 14.dp))
 
-        // Optical Glass Segmented Bar for Cannon Variant
         LiquidGlassSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(999.dp),
@@ -318,19 +329,22 @@ private fun AppHeader(
                                 }
                             )
                             .drawBehind {
-                                if (isSelected) {
-                                    drawLine(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                HighlightWhite.copy(alpha = 0.65f),
-                                                Color.Transparent
-                                            )
-                                        ),
-                                        start = Offset(12.dp.toPx(), 1.dp.toPx()),
-                                        end = Offset(size.width - 12.dp.toPx(), 1.dp.toPx()),
-                                        strokeWidth = 1.2.dp.toPx()
-                                    )
+                                if (isSelected && size.width > 1f && size.height > 1f) {
+                                    val inset = min(12.dp.toPx(), size.width * 0.25f)
+                                    if (size.width - inset > inset + 1f) {
+                                        drawLine(
+                                            brush = Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    HighlightWhite.copy(alpha = 0.65f),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            start = Offset(inset, 1.dp.toPx()),
+                                            end = Offset(max(size.width - inset, inset + 1f), 1.dp.toPx()),
+                                            strokeWidth = 1.2.dp.toPx()
+                                        )
+                                    }
                                 }
                             }
                             .border(
@@ -344,21 +358,25 @@ private fun AppHeader(
                                 ),
                                 shape = RoundedCornerShape(999.dp)
                             )
-                            .clickable(
+                            .liquidGlassClickable(
                                 interactionSource = interactionSource,
                                 indication = ripple(color = LiveRed),
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectVariant(variant)
-                                }
-                            ),
+                                role = Role.Tab,
+                                tapHapticType = HapticEventType.SELECTION,
+                                onClick = { onSelectVariant(variant) }
+                            )
+                            .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = variant.displayName.uppercase(),
-                            style = OscTextStyles.MicroLabel,
+                            style = OscTextStyles.MicroLabel.copy(
+                                fontSize = if (metrics.isVeryNarrowWidth) 9.sp else OscTextStyles.MicroLabel.fontSize
+                            ),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) HighlightWhite else SecondaryText
+                            color = if (isSelected) HighlightWhite else SecondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -372,6 +390,7 @@ private fun HeaderHistoryButton(
     count: Int,
     onClick: () -> Unit
 ) {
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -379,6 +398,8 @@ private fun HeaderHistoryButton(
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "HistoryBtnScale"
     )
+
+    val btnSize = if (metrics.isCompactWidth) 40.dp else 44.dp
 
     Box(
         modifier = Modifier
@@ -392,7 +413,7 @@ private fun HeaderHistoryButton(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(btnSize)
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
@@ -406,9 +427,11 @@ private fun HeaderHistoryButton(
                     ),
                     shape = CircleShape
                 )
-                .clickable(
+                .liquidGlassClickable(
                     interactionSource = interactionSource,
                     indication = ripple(color = LiveRed),
+                    role = Role.Button,
+                    tapHapticType = HapticEventType.TAP,
                     onClick = onClick
                 ),
             contentAlignment = Alignment.Center
@@ -417,7 +440,7 @@ private fun HeaderHistoryButton(
                 imageVector = Icons.Default.History,
                 contentDescription = "Open Firing History ($count)",
                 tint = HighlightWhite,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(if (metrics.isCompactWidth) 18.dp else 20.dp)
             )
         }
 
@@ -460,7 +483,10 @@ private fun RecentHistoryStripCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Icon(
                     imageVector = Icons.Default.History,
                     contentDescription = null,
@@ -471,9 +497,13 @@ private fun RecentHistoryStripCard(
                 Text(
                     text = "RECENT SOLUTIONS (${history.size}/5)",
                     style = OscTextStyles.SectionTitle,
-                    color = HighlightWhite
+                    color = HighlightWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             LiquidGlassPill(
                 label = "VIEW ALL",
@@ -494,6 +524,7 @@ private fun RecentHistoryStripCard(
             Spacer(modifier = Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 history.take(2).forEachIndexed { idx, entry ->
+                    val itemInteraction = remember(entry.id) { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -502,14 +533,20 @@ private fun RecentHistoryStripCard(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xCC040406))
                             .border(0.8.dp, Color(0x26FFFFFF), RoundedCornerShape(12.dp))
-                            .clickable {
-                                onApplyHistoryEntry(entry)
-                                Toast.makeText(
-                                    context,
-                                    "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            .liquidGlassClickable(
+                                interactionSource = itemInteraction,
+                                indication = ripple(color = LiveRed),
+                                role = Role.Button,
+                                tapHapticType = HapticEventType.SELECTION,
+                                onClick = {
+                                    onApplyHistoryEntry(entry)
+                                    Toast.makeText(
+                                        context,
+                                        "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -526,7 +563,9 @@ private fun RecentHistoryStripCard(
                                 text = "${entry.cannonVariant.displayName} · ${"%,d".format(entry.totalTnt)} TNT · ${"%,.0f".format(entry.distance)}m",
                                 style = OscTextStyles.MicroLabel,
                                 fontSize = 9.sp,
-                                color = SecondaryText
+                                color = SecondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
@@ -542,6 +581,7 @@ private fun RecentHistoryStripCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CannonOriginCard(
     state: FireControlUiState,
@@ -549,23 +589,26 @@ private fun CannonOriginCard(
     onSetPreset: (Coordinates) -> Unit,
     onOpenPasscodePicker: () -> Unit
 ) {
+    val metrics = LocalPopupMetrics.current
     val isSfc = state.cannonVariant == CannonOriginVariant.OSC_SFC
+    val wellGap = if (metrics.isCompactWidth) 5.dp else 8.dp
 
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         isHighlighted = false
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
+                .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "CANNON ORIGIN",
                 style = OscTextStyles.SectionTitle,
-                color = HighlightWhite
+                color = HighlightWhite,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -585,7 +628,7 @@ private fun CannonOriginCard(
         // Origin X / Y / Z Wells
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(wellGap)
         ) {
             LiquidGlassWell(
                 label = "ORIGIN X",
@@ -617,7 +660,7 @@ private fun CannonOriginCard(
         }
 
         if (!isSfc) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -625,13 +668,20 @@ private fun CannonOriginCard(
             ) {
                 Text(
                     text = "Requires chunk alignment (÷ 16)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SecondaryText
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = if (metrics.isCompactWidth) 11.5.sp else MaterialTheme.typography.bodyMedium.fontSize
+                    ),
+                    color = SecondaryText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
 
                 LiquidGlassPill(
                     label = "CODE ${state.passcodeStr}",
-                    isSelected = false,
+                    isSelected = state.isPasscodeDrawerOpen,
                     modifier = Modifier.testTag("passcode_well"),
                     onClick = onOpenPasscodePicker
                 )
@@ -640,6 +690,7 @@ private fun CannonOriginCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TargetCard(
     state: FireControlUiState,
@@ -647,33 +698,34 @@ private fun TargetCard(
     onSetFireMode: (FireMode) -> Unit,
     onSetNukeSize: (Int) -> Unit
 ) {
+    val metrics = LocalPopupMetrics.current
     val isSfc = state.cannonVariant == CannonOriginVariant.OSC_SFC
     val isHighlighted = state.activeField in listOf(
         ActiveField.TARGET_X, ActiveField.TARGET_Y, ActiveField.TARGET_Z,
         ActiveField.NUKE_SIZE, ActiveField.STAB_DEPTH, ActiveField.MAGAZINE_SLOT
     )
+    val wellGap = if (metrics.isCompactWidth) 5.dp else 8.dp
 
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         isHighlighted = isHighlighted
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
+                .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "TARGET COORDINATES",
                 style = OscTextStyles.SectionTitle,
                 color = HighlightWhite,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
 
             // Fire Mode Toggle (Nuke vs Stab)
             if (!isSfc) {
-                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -701,7 +753,7 @@ private fun TargetCard(
         // Target X / Y / Z Wells
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(wellGap)
         ) {
             LiquidGlassWell(
                 label = "TARGET X",
@@ -732,12 +784,12 @@ private fun TargetCard(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Secondary Payload & Magazine Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(wellGap)
         ) {
             if (isSfc) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -747,17 +799,35 @@ private fun TargetCard(
                         color = SecondaryText
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SFC_PAYLOAD_SIZES.forEach { size ->
-                            val isSelected = state.nukeSize == size
-                            LiquidGlassPill(
-                                label = size.toString(),
-                                isSelected = isSelected,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("sfc_size_$size"),
-                                onClick = { onSetNukeSize(size) }
-                            )
+                    if (metrics.isVeryNarrowWidth) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SFC_PAYLOAD_SIZES.forEach { size ->
+                                val isSelected = state.nukeSize == size
+                                LiquidGlassPill(
+                                    label = size.toString(),
+                                    isSelected = isSelected,
+                                    modifier = Modifier.testTag("sfc_size_$size"),
+                                    onClick = { onSetNukeSize(size) }
+                                )
+                            }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SFC_PAYLOAD_SIZES.forEach { size ->
+                                val isSelected = state.nukeSize == size
+                                LiquidGlassPill(
+                                    label = size.toString(),
+                                    isSelected = isSelected,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sfc_size_$size"),
+                                    onClick = { onSetNukeSize(size) }
+                                )
+                            }
                         }
                     }
                 }

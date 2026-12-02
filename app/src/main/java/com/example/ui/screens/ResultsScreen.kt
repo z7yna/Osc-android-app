@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +45,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResultsScreen(
     state: FireControlUiState,
@@ -50,9 +53,60 @@ fun ResultsScreen(
     modifier: Modifier = Modifier,
     onScrollProgressChanged: (Float) -> Unit = {}
 ) {
+    val metrics = LocalPopupMetrics.current
     val context = LocalContext.current
     val scrollState = rememberScrollState()
-    val result = state.calculationResult ?: return
+
+    BackHandler {
+        onBack()
+    }
+
+    val result = state.calculationResult
+    if (result == null) {
+        // Safe non-empty fallback prevents any black screen if result is ever null
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(metrics.horizontalPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                isHighlighted = true
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "NO ACTIVE FIRING SOLUTION",
+                        style = OscTextStyles.SectionTitle,
+                        color = HighlightWhite,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Return to the input console to calculate coordinates.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SecondaryText,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    GlassActionButton(
+                        text = "RETURN TO INPUTS",
+                        onClick = onBack,
+                        isPrimaryRed = true,
+                        modifier = Modifier.testTag("fallback_return_inputs_button")
+                    )
+                }
+            }
+        }
+        return
+    }
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -74,10 +128,6 @@ fun ResultsScreen(
             revealedStep = step
             delay(45L)
         }
-    }
-
-    BackHandler {
-        onBack()
     }
 
     val copySolutionToClipboard = {
@@ -144,13 +194,13 @@ fun ResultsScreen(
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = metrics.horizontalPadding)
                 .padding(top = 12.dp, bottom = 44.dp)
         ) {
             // Optical Glass Top Action Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassActionButton(
@@ -171,7 +221,7 @@ fun ResultsScreen(
                 )
 
                 GlassActionButton(
-                    text = "COPY SOLUTION",
+                    text = if (metrics.isVeryNarrowWidth) "COPY" else "COPY SOLUTION",
                     onClick = copySolutionToClipboard,
                     isPrimaryRed = true,
                     modifier = Modifier
@@ -188,7 +238,7 @@ fun ResultsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 1. Azimuth & Alignment Radar Schematic
             StaggeredGlassBlock(visible = revealedStep >= 1) {
@@ -199,7 +249,7 @@ fun ResultsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 2. TNT Munitions Requirements (Payload + Accel)
             StaggeredGlassBlock(visible = revealedStep >= 2) {
@@ -209,14 +259,14 @@ fun ResultsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 3. Mechanical Adjustments (Mk6 & MS)
             if (state.cannonVariant != CannonOriginVariant.OSC_SFC) {
                 StaggeredGlassBlock(visible = revealedStep >= 3) {
                     FiringParametersCard(result = result)
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(metrics.sectionSpacing))
             }
 
             // 4. Punch Card LED Matrix / SFC Dual-Channel Terminal
@@ -229,21 +279,21 @@ fun ResultsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 5. Flight Timing Breakdown
             StaggeredGlassBlock(visible = revealedStep >= 5) {
                 FlightTimingCard(result = result)
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 6. Telemetry & Nether Link + New Calculation Control
             StaggeredGlassBlock(visible = revealedStep >= 6) {
                 Column {
                     TelemetryCard(result = result)
 
-                    Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 14.dp else 22.dp))
 
                     GlassActionButton(
                         text = "NEW CALCULATION",
@@ -285,26 +335,28 @@ private fun StaggeredGlassBlock(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TntMunitionsCard(
     result: CalculationResult,
     cannonVariant: CannonOriginVariant
 ) {
+    val metrics = LocalPopupMetrics.current
     val tnt = result.tntRequirements
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         isHighlighted = true
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.align(Alignment.CenterVertically)
             ) {
                 Icon(
                     imageVector = Icons.Default.LocalFireDepartment,
@@ -336,38 +388,54 @@ private fun TntMunitionsCard(
             }
         }
 
-        // Payload TNT & Acceleration Propellant TNT
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Payload TNT Recessed Lens
-            RecessedMetricCard(
-                title = "PAYLOAD TNT",
-                value = "%,d".format(tnt.payloadTnt),
-                subtitle = tnt.payloadDescription,
-                accentColor = HighlightWhite,
-                modifier = Modifier.weight(1f)
-            )
+        val accelSubtitle = if (cannonVariant == CannonOriginVariant.OSC_SFC) {
+            "O: ${tnt.accelX} · B: ${tnt.accelZ}"
+        } else {
+            "X:${tnt.accelX}  Y:${tnt.accelY}  Z:${tnt.accelZ}"
+        }
 
-            // Acceleration TNT Recessed Lens
-            RecessedMetricCard(
-                title = "PROPEL / ACCEL",
-                value = "%,d".format(tnt.accelTnt),
-                subtitle = if (cannonVariant == CannonOriginVariant.OSC_SFC) {
-                    "O: ${tnt.accelX} · B: ${tnt.accelZ}"
-                } else {
-                    "X:${tnt.accelX}  Y:${tnt.accelY}  Z:${tnt.accelZ}"
-                },
-                accentColor = LiveRed,
-                modifier = Modifier.weight(1f)
-            )
+        if (metrics.isVeryNarrowWidth) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RecessedMetricCard(
+                    title = "PAYLOAD TNT",
+                    value = "%,d".format(tnt.payloadTnt),
+                    subtitle = tnt.payloadDescription,
+                    accentColor = HighlightWhite,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                RecessedMetricCard(
+                    title = "PROPEL / ACCEL",
+                    value = "%,d".format(tnt.accelTnt),
+                    subtitle = accelSubtitle,
+                    accentColor = LiveRed,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RecessedMetricCard(
+                    title = "PAYLOAD TNT",
+                    value = "%,d".format(tnt.payloadTnt),
+                    subtitle = tnt.payloadDescription,
+                    accentColor = HighlightWhite,
+                    modifier = Modifier.weight(1f)
+                )
+                RecessedMetricCard(
+                    title = "PROPEL / ACCEL",
+                    value = "%,d".format(tnt.accelTnt),
+                    subtitle = accelSubtitle,
+                    accentColor = LiveRed,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Inventory Stacks Bar
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
@@ -375,7 +443,7 @@ private fun TntMunitionsCard(
                 .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "INVENTORY STACKS",
@@ -438,8 +506,12 @@ private fun RecessedMetricCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FiringParametersCard(result: CalculationResult) {
+    val metrics = LocalPopupMetrics.current
+    val axisSpacing = if (metrics.isCompactWidth) 8.dp else 16.dp
+
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "MECHANICAL ADJUSTMENTS",
@@ -449,22 +521,23 @@ private fun FiringParametersCard(result: CalculationResult) {
         )
 
         // Coarse Row
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xCC040406))
                 .border(0.9.dp, HighlightWhite.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = if (metrics.isCompactWidth) 10.dp else 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "COARSE",
                 style = OscTextStyles.MicroLabel,
-                color = HighlightWhite
+                color = HighlightWhite,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(axisSpacing)) {
                 AxisValue("X", result.coarse.x.toString())
                 AxisValue("Y", result.coarse.y.toString())
                 AxisValue("Z", result.coarse.z.toString())
@@ -474,22 +547,23 @@ private fun FiringParametersCard(result: CalculationResult) {
         Spacer(modifier = Modifier.height(10.dp))
 
         // Fine Row
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xCC040406))
                 .border(0.9.dp, LiveRed.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = if (metrics.isCompactWidth) 10.dp else 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "FINE",
                 style = OscTextStyles.MicroLabel,
-                color = LiveRed
+                color = LiveRed,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(axisSpacing)) {
                 AxisValue("X", result.fine.x.toString())
                 AxisValue("Y", result.fine.y.toString())
                 AxisValue("Z", result.fine.z.toString())
@@ -500,6 +574,7 @@ private fun FiringParametersCard(result: CalculationResult) {
 
 @Composable
 private fun AxisValue(axis: String, value: String) {
+    val metrics = LocalPopupMetrics.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = "$axis ",
@@ -508,7 +583,9 @@ private fun AxisValue(axis: String, value: String) {
         )
         Text(
             text = value,
-            style = OscTextStyles.NumericInput.copy(fontSize = 15.sp),
+            style = OscTextStyles.NumericInput.copy(
+                fontSize = if (metrics.isCompactWidth) 13.5.sp else 15.sp
+            ),
             color = HighlightWhite
         )
     }
@@ -516,6 +593,7 @@ private fun AxisValue(axis: String, value: String) {
 
 @Composable
 private fun FlightTimingCard(result: CalculationResult) {
+    val metrics = LocalPopupMetrics.current
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "MISSION TIMING",
@@ -524,28 +602,51 @@ private fun FlightTimingCard(result: CalculationResult) {
             modifier = Modifier.padding(bottom = 12.dp)
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TimeMetricBox(
-                label = "TOTAL TIME",
-                time = result.timeEstimate,
-                color = LiveRed,
-                modifier = Modifier.weight(1f)
-            )
-            TimeMetricBox(
-                label = "PAYLOAD BUILD",
-                time = result.timeBreakdown.payloadBuilding,
-                color = HighlightWhite,
-                modifier = Modifier.weight(1f)
-            )
-            TimeMetricBox(
-                label = "ACCELERATION",
-                time = result.timeBreakdown.acceleration,
-                color = SecondaryText,
-                modifier = Modifier.weight(1f)
-            )
+        if (metrics.isVeryNarrowWidth) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TimeMetricBox(
+                    label = "TOTAL TIME",
+                    time = result.timeEstimate,
+                    color = LiveRed,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TimeMetricBox(
+                    label = "PAYLOAD BUILD",
+                    time = result.timeBreakdown.payloadBuilding,
+                    color = HighlightWhite,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TimeMetricBox(
+                    label = "ACCELERATION",
+                    time = result.timeBreakdown.acceleration,
+                    color = SecondaryText,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TimeMetricBox(
+                    label = "TOTAL TIME",
+                    time = result.timeEstimate,
+                    color = LiveRed,
+                    modifier = Modifier.weight(1f)
+                )
+                TimeMetricBox(
+                    label = "PAYLOAD BUILD",
+                    time = result.timeBreakdown.payloadBuilding,
+                    color = HighlightWhite,
+                    modifier = Modifier.weight(1f)
+                )
+                TimeMetricBox(
+                    label = "ACCELERATION",
+                    time = result.timeBreakdown.acceleration,
+                    color = SecondaryText,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -571,7 +672,8 @@ private fun TimeMetricBox(
                 style = OscTextStyles.MicroLabel,
                 fontSize = 8.5.sp,
                 color = SecondaryText,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -584,6 +686,7 @@ private fun TimeMetricBox(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryCard(result: CalculationResult) {
     GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -594,11 +697,12 @@ private fun TelemetryCard(result: CalculationResult) {
             modifier = Modifier.padding(bottom = 12.dp)
         )
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(end = 8.dp)) {
                 Text(
                     text = "NETHER CANNON COORDS",
                     style = OscTextStyles.MicroLabel,
@@ -612,7 +716,7 @@ private fun TelemetryCard(result: CalculationResult) {
                 )
             }
 
-            Column(horizontalAlignment = Alignment.End) {
+            Column {
                 Text(
                     text = "TARGET DISTANCE",
                     style = OscTextStyles.MicroLabel,

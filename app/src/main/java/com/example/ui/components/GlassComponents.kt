@@ -8,7 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -30,17 +29,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.haptics.HapticEventType
+import com.example.ui.haptics.liquidGlassClickable
 import com.example.ui.theme.*
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Primary Optical Liquid Glass Card backed by LiquidGlassSurface.
@@ -53,13 +55,14 @@ fun GlassCard(
     isHighlighted: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val metrics = LocalPopupMetrics.current
     LiquidGlassSurface(
         modifier = modifier,
         shape = shape,
         cornerRadius = 22.dp,
         isHighlighted = isHighlighted,
         accentRimColor = borderColor,
-        contentPadding = PaddingValues(16.dp)
+        contentPadding = PaddingValues(metrics.cardPadding)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             content()
@@ -77,9 +80,10 @@ fun GlassActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isPrimaryRed: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
-    val haptic = LocalHapticFeedback.current
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var touchPos by remember { mutableStateOf<Offset?>(null) }
@@ -109,7 +113,7 @@ fun GlassActionButton(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
+            .heightIn(min = if (metrics.isCompactHeight) 48.dp else 54.dp)
             .minimumInteractiveComponentSize()
             .graphicsLayer {
                 scaleX = scale
@@ -144,9 +148,9 @@ fun GlassActionButton(
             .drawBehind {
                 val w = size.width
                 val h = size.height
+                if (w <= 1f || h <= 1f) return@drawBehind
                 val radius = h / 2f
 
-                // Diffused internal red luminescence
                 if (enabled && isPrimaryRed) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
@@ -156,13 +160,12 @@ fun GlassActionButton(
                                 Color.Transparent
                             ),
                             center = animatedTouch,
-                            radius = w * 0.55f
+                            radius = (w * 0.55f).coerceAtLeast(1f)
                         ),
                         cornerRadius = CornerRadius(radius, radius)
                     )
                 }
 
-                // Upper meniscus sheen
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -170,12 +173,12 @@ fun GlassActionButton(
                             Color.Transparent
                         ),
                         startY = 0f,
-                        endY = h * 0.52f
+                        endY = (h * 0.52f).coerceAtLeast(1f)
                     ),
                     cornerRadius = CornerRadius(radius, radius)
                 )
 
-                // Touch-reactive specular hotspot
+                val spotRadius = (h * 1.4f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -183,13 +186,12 @@ fun GlassActionButton(
                             Color.Transparent
                         ),
                         center = animatedTouch,
-                        radius = h * 1.4f
+                        radius = spotRadius
                     ),
-                    radius = h * 1.4f,
+                    radius = spotRadius,
                     center = animatedTouch
                 )
 
-                // Fresnel edge rim
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -202,17 +204,19 @@ fun GlassActionButton(
                     style = Stroke(width = 1.2.dp.toPx())
                 )
             }
-            .clickable(
+            .liquidGlassClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = ripple(color = if (isPrimaryRed) LiveRed else HighlightWhite),
                 role = Role.Button,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
+                tapHapticType = HapticEventType.TAP,
+                onLongClick = onLongClick,
+                onClick = onClick
             )
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(
+                horizontal = if (metrics.isCompactWidth) 12.dp else 20.dp,
+                vertical = if (metrics.isCompactHeight) 10.dp else 14.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -221,12 +225,16 @@ fun GlassActionButton(
         ) {
             if (leadingIcon != null) {
                 leadingIcon()
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(if (metrics.isCompactWidth) 6.dp else 8.dp))
             }
             Text(
                 text = text,
-                style = OscTextStyles.SectionTitle,
-                color = if (enabled) HighlightWhite else MutedText
+                style = OscTextStyles.SectionTitle.copy(
+                    fontSize = if (metrics.isCompactWidth) 11.5.sp else OscTextStyles.SectionTitle.fontSize
+                ),
+                color = if (enabled) HighlightWhite else MutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -242,9 +250,10 @@ fun LiquidGlassWell(
     isActive: Boolean,
     modifier: Modifier = Modifier,
     sublabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -271,7 +280,7 @@ fun LiquidGlassWell(
 
     Box(
         modifier = modifier
-            .heightIn(min = 58.dp)
+            .heightIn(min = if (metrics.isCompactHeight) 50.dp else 58.dp)
             .minimumInteractiveComponentSize()
             .graphicsLayer {
                 scaleX = scale
@@ -296,9 +305,9 @@ fun LiquidGlassWell(
             .drawBehind {
                 val w = size.width
                 val h = size.height
+                if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 14.dp.toPx()
 
-                // Active internal crimson glow
                 if (activeProgress > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
@@ -308,13 +317,12 @@ fun LiquidGlassWell(
                                 Color.Transparent
                             ),
                             center = Offset(w * 0.5f, h * 0.65f),
-                            radius = maxOf(w, h) * 0.78f
+                            radius = (maxOf(w, h) * 0.78f).coerceAtLeast(1f)
                         ),
                         cornerRadius = CornerRadius(r, r)
                     )
                 }
 
-                // Recessed inner top shadow + subtle bottom catchlight (authentic carved lens depth)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -326,21 +334,22 @@ fun LiquidGlassWell(
                     cornerRadius = CornerRadius(r, r)
                 )
 
-                // Top recessed highlight rim
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            if (isActive) LiveRed.copy(alpha = 0.85f) else HighlightWhite.copy(alpha = 0.25f),
-                            Color.Transparent
-                        )
-                    ),
-                    start = Offset(10.dp.toPx(), 1.dp.toPx()),
-                    end = Offset(w - 10.dp.toPx(), 1.dp.toPx()),
-                    strokeWidth = 1.dp.toPx()
-                )
+                val inset = min(10.dp.toPx(), w * 0.25f)
+                if (w - inset > inset + 1f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                if (isActive) LiveRed.copy(alpha = 0.85f) else HighlightWhite.copy(alpha = 0.25f),
+                                Color.Transparent
+                            )
+                        ),
+                        start = Offset(inset, 1.dp.toPx()),
+                        end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
 
-                // Outer edge rim
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = if (isActive) {
@@ -361,15 +370,18 @@ fun LiquidGlassWell(
                     style = Stroke(width = if (isActive) 1.35.dp.toPx() else 0.9.dp.toPx())
                 )
             }
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = LiveRed),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
+                role = Role.Button,
+                tapHapticType = HapticEventType.TAP,
+                onLongClick = onLongClick,
+                onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .padding(
+                horizontal = if (metrics.isCompactWidth) 8.dp else 12.dp,
+                vertical = if (metrics.isCompactHeight) 7.dp else 9.dp
+            )
     ) {
         Column(verticalArrangement = Arrangement.Center) {
             Row(
@@ -380,26 +392,33 @@ fun LiquidGlassWell(
                 Text(
                     text = label,
                     style = OscTextStyles.MicroLabel,
-                    fontSize = 9.5.sp,
+                    fontSize = if (metrics.isVeryNarrowWidth) 8.sp else 9.5.sp,
                     color = labelColor,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (sublabel != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = sublabel,
                         style = OscTextStyles.MicroLabel,
-                        fontSize = 8.5.sp,
+                        fontSize = if (metrics.isVeryNarrowWidth) 7.5.sp else 8.5.sp,
                         color = MutedText,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = if (value.isEmpty()) "0" else value,
-                style = OscTextStyles.NumericInput,
+                style = OscTextStyles.NumericInput.copy(
+                    fontSize = if (metrics.isVeryNarrowWidth) 14.sp else OscTextStyles.NumericInput.fontSize
+                ),
                 color = HighlightWhite,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -413,9 +432,10 @@ fun LiquidGlassPill(
     label: String,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
-    val haptic = LocalHapticFeedback.current
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -437,13 +457,13 @@ fun LiquidGlassPill(
                 scaleY = scale
             }
             .clip(shape)
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = LiveRed),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
+                role = Role.Button,
+                tapHapticType = HapticEventType.SELECTION,
+                onLongClick = onLongClick,
+                onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -476,15 +496,21 @@ fun LiquidGlassPill(
                     ),
                     shape = shape
                 )
-                .padding(horizontal = 11.dp, vertical = 6.dp),
+                .padding(
+                    horizontal = if (metrics.isCompactWidth) 8.dp else 11.dp,
+                    vertical = 6.dp
+                ),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                style = OscTextStyles.MicroLabel,
+                style = OscTextStyles.MicroLabel.copy(
+                    fontSize = if (metrics.isVeryNarrowWidth) 9.5.sp else OscTextStyles.MicroLabel.fontSize
+                ),
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = if (isSelected) HighlightWhite else SecondaryText,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

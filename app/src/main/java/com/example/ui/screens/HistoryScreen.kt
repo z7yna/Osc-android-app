@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -35,10 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import com.example.domain.CannonOriginVariant
 import com.example.domain.FiringHistoryEntry
 import com.example.ui.components.*
+import com.example.ui.haptics.HapticEventType
+import com.example.ui.haptics.liquidGlassClickable
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -61,6 +61,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
     onScrollProgressChanged: (Float) -> Unit = {}
 ) {
+    val metrics = LocalPopupMetrics.current
     val context = LocalContext.current
     val scrollState = rememberScrollState()
 
@@ -100,13 +101,13 @@ fun HistoryScreen(
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = metrics.horizontalPadding)
                 .padding(top = 12.dp, bottom = 44.dp)
         ) {
             // Top Action Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassActionButton(
@@ -145,7 +146,7 @@ fun HistoryScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // Header Title
             Row(
@@ -158,17 +159,26 @@ fun HistoryScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "FIRING HISTORY",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = if (metrics.isCompactWidth) 18.sp else MaterialTheme.typography.headlineMedium.fontSize
+                        ),
                         color = HighlightWhite,
-                        letterSpacing = 1.4.sp
+                        letterSpacing = 1.4.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "LAST 5 SOLUTIONS · TAP TO RE-POPULATE INPUTS",
                         style = OscTextStyles.MicroLabel,
-                        color = LiveRed
+                        fontSize = if (metrics.isCompactWidth) 9.sp else OscTextStyles.MicroLabel.fontSize,
+                        color = LiveRed,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
                     modifier = Modifier
@@ -186,7 +196,7 @@ fun HistoryScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             if (history.isEmpty()) {
                 GlassCard(
@@ -265,6 +275,7 @@ fun HistoryScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryEntryCard(
     index: Int,
@@ -272,7 +283,7 @@ private fun HistoryEntryCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val metrics = LocalPopupMetrics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -303,19 +314,18 @@ private fun HistoryEntryCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clickable(
+            .liquidGlassClickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = LiveRed),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
+                role = Role.Button,
+                tapHapticType = HapticEventType.SELECTION,
+                onClick = onClick
             ),
         shape = RoundedCornerShape(20.dp),
         cornerRadius = 20.dp,
         isHighlighted = index == 0,
         accentRimColor = if (index == 0) LiveRed else Crimson,
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(metrics.cardPadding)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Top Row: Index + Variant/Mode + Timestamp + Restore Cue
@@ -378,7 +388,7 @@ private fun HistoryEntryCard(
             Spacer(modifier = Modifier.height(10.dp))
 
             // Recessed Target & Origin Coordinates Row
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
@@ -386,9 +396,9 @@ private fun HistoryEntryCard(
                     .border(0.8.dp, Color(0x20FFFFFF), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(end = 8.dp)) {
                     Text(
                         text = "TARGET",
                         style = OscTextStyles.MicroLabel,
@@ -399,17 +409,14 @@ private fun HistoryEntryCard(
                     Text(
                         text = "${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()}",
                         style = OscTextStyles.NumericCompact,
-                        fontSize = 14.sp,
+                        fontSize = if (metrics.isCompactWidth) 12.5.sp else 14.sp,
                         color = HighlightWhite,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    modifier = Modifier.padding(start = 12.dp)
-                ) {
+                Column {
                     Text(
                         text = "ORIGIN",
                         style = OscTextStyles.MicroLabel,
@@ -420,7 +427,7 @@ private fun HistoryEntryCard(
                     Text(
                         text = "${entry.originX.toInt()}, ${entry.originY.toInt()}, ${entry.originZ.toInt()}",
                         style = OscTextStyles.NumericCompact,
-                        fontSize = 12.sp,
+                        fontSize = if (metrics.isCompactWidth) 11.sp else 12.sp,
                         color = SecondaryText
                     )
                 }
@@ -428,11 +435,11 @@ private fun HistoryEntryCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Telemetry Footer Strip
-            Row(
+            // Telemetry Footer Strip — wraps gracefully in narrow pop-up windows
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 HistoryMetricChip("DST", "${"%,.0f".format(entry.distance)}m")
                 HistoryMetricChip("AZM", "${"%.1f".format(entry.azimuthDegrees)}°")

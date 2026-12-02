@@ -14,11 +14,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.CalculationResult
 import com.example.domain.Coordinates
+import com.example.ui.audio.SoundEngine
 import com.example.ui.theme.*
 import kotlin.math.*
 
@@ -29,6 +29,7 @@ fun OscSchematicCanvas(
     result: CalculationResult,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalPopupMetrics.current
     val infiniteTransition = rememberInfiniteTransition(label = "OpticalRadar")
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 0.35f,
@@ -40,7 +41,21 @@ fun OscSchematicCanvas(
         label = "TargetPulseAlpha"
     )
 
+    // Subtle radar acoustic ping synced strictly when target bearing meaningfully shifts
+    var lastPingedAzimuth by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(result.azimuthDegrees) {
+        val prev = lastPingedAzimuth
+        if (prev == null || abs(prev - result.azimuthDegrees) > 0.5) {
+            lastPingedAzimuth = result.azimuthDegrees
+            SoundEngine.instance.playRadarPing()
+        }
+    }
 
+    val canvasHeight = when {
+        metrics.isVeryCompactHeight -> 160.dp
+        metrics.isCompactHeight -> 196.dp
+        else -> 256.dp
+    }
 
     LiquidGlassSurface(
         modifier = modifier.fillMaxWidth(),
@@ -48,12 +63,12 @@ fun OscSchematicCanvas(
         cornerRadius = 24.dp,
         isHighlighted = true,
         accentRimColor = Crimson,
-        contentPadding = PaddingValues(12.dp)
+        contentPadding = PaddingValues(if (metrics.isCompactWidth) 8.dp else 12.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(256.dp)
+                .height(canvasHeight)
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     Brush.radialGradient(
@@ -69,10 +84,11 @@ fun OscSchematicCanvas(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp)
+                    .padding(if (metrics.isCompactWidth) 12.dp else 18.dp)
             ) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = min(size.width, size.height) / 2f * 0.86f
+                if (radius <= 2f) return@Canvas
 
                 // 1. Subtle deep-red internal glow at center
                 drawCircle(
@@ -145,15 +161,13 @@ fun OscSchematicCanvas(
                     strokeWidth = 0.8.dp.toPx()
                 )
 
-
-
                 // 6. Vector to Target
                 val dx = target.x - origin.x
                 val dz = target.z - origin.z
                 val distance = sqrt(dx * dx + dz * dz)
 
                 val targetDistFraction = 0.78f
-                val targetOffset = if (distance > 0.0) {
+                val targetOffset = if (distance > 0.0001) {
                     val unitX = (dx / distance).toFloat()
                     val unitZ = (dz / distance).toFloat()
                     Offset(
@@ -183,18 +197,20 @@ fun OscSchematicCanvas(
                     size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
                 )
 
-                // 8. Trajectory Line (Specular White -> Live Red)
-                drawLine(
-                    brush = Brush.linearGradient(
-                        colors = listOf(HighlightWhite, LiveRed),
+                // 8. Trajectory Line (Specular White -> Live Red) — safe against zero-length start == end
+                if ((targetOffset - center).getDistance() > 1f) {
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(HighlightWhite, LiveRed),
+                            start = center,
+                            end = targetOffset
+                        ),
                         start = center,
-                        end = targetOffset
-                    ),
-                    start = center,
-                    end = targetOffset,
-                    strokeWidth = 2.2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+                        end = targetOffset,
+                        strokeWidth = 2.2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
 
                 // 9. Target Reticle & Pulsing Lock Halo
                 drawCircle(
@@ -270,7 +286,7 @@ fun OscSchematicCanvas(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp)
+                    .padding(if (metrics.isCompactWidth) 6.dp else 10.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xB3070709))
                     .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
@@ -279,13 +295,13 @@ fun OscSchematicCanvas(
                 Text(
                     text = "AZM ${"%.1f".format(result.azimuthDegrees)}°",
                     style = OscTextStyles.NumericCompact,
-                    fontSize = 11.sp,
+                    fontSize = if (metrics.isCompactWidth) 10.sp else 11.sp,
                     color = LiveRed
                 )
                 Text(
                     text = "DST ${"%,.0f".format(result.distance)}m",
                     style = OscTextStyles.NumericCompact,
-                    fontSize = 10.sp,
+                    fontSize = if (metrics.isCompactWidth) 9.sp else 10.sp,
                     color = HighlightWhite
                 )
             }
@@ -294,7 +310,7 @@ fun OscSchematicCanvas(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(10.dp)
+                    .padding(if (metrics.isCompactWidth) 6.dp else 10.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xB3070709))
                     .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
@@ -304,19 +320,19 @@ fun OscSchematicCanvas(
                 Text(
                     text = "ΔX %+.0f".format(target.x - origin.x),
                     style = OscTextStyles.NumericCompact,
-                    fontSize = 10.sp,
+                    fontSize = if (metrics.isCompactWidth) 9.sp else 10.sp,
                     color = SecondaryText
                 )
                 Text(
                     text = "ΔZ %+.0f".format(target.z - origin.z),
                     style = OscTextStyles.NumericCompact,
-                    fontSize = 10.sp,
+                    fontSize = if (metrics.isCompactWidth) 9.sp else 10.sp,
                     color = SecondaryText
                 )
                 Text(
                     text = "ΔY %+.0f".format(target.y - origin.y),
                     style = OscTextStyles.NumericCompact,
-                    fontSize = 10.sp,
+                    fontSize = if (metrics.isCompactWidth) 9.sp else 10.sp,
                     color = HighlightWhite
                 )
             }
