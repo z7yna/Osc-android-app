@@ -113,37 +113,57 @@ fun CustomKeypad(
     }
     val animatedTrayTouch by animateOffsetAsState(
         targetValue = trayPointer ?: restingSpot,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isTrayTouched) Spring.StiffnessMedium else Spring.StiffnessLow
-        ),
+        animationSpec = if (reducedMotion) {
+            tween(80)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = if (isTrayTouched) Spring.StiffnessMedium else Spring.StiffnessLow
+            )
+        },
         label = "KeypadTrayTouch"
     )
     val trayGlow by animateFloatAsState(
         targetValue = if (isTrayTouched) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "KeypadTrayGlow"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "KeypadOptics")
-    val horizonPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "KeypadHorizon"
-    )
-    val liveDotPulse by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "KeypadLiveDot"
-    )
+    // Brief optical flash in the readout capsule whenever the active field switches
+    val fieldSwitchPulse = remember { Animatable(0f) }
+    LaunchedEffect(activeField) {
+        if (activeField != null && !reducedMotion) {
+            fieldSwitchPulse.snapTo(1f)
+            fieldSwitchPulse.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+        }
+    }
+
+    val horizonPhase: Float
+    val liveDotPulse: Float
+    if (reducedMotion) {
+        horizonPhase = 0f
+        liveDotPulse = 0.85f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "KeypadOptics")
+        horizonPhase = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(7000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "KeypadHorizon"
+        ).value
+        liveDotPulse = infiniteTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "KeypadLiveDot"
+        ).value
+    }
 
     AnimatedVisibility(
         visible = isVisible && retainedField != null,
@@ -329,12 +349,27 @@ fun CustomKeypad(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val capsuleFlash = fieldSwitchPulse.value
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xCC030305))
-                            .border(0.8.dp, Color(0x26FFFFFF), RoundedCornerShape(14.dp))
+                            .background(
+                                androidx.compose.ui.graphics.lerp(
+                                    Color(0xCC030305),
+                                    Color(0xD91A040A),
+                                    capsuleFlash * 0.65f
+                                )
+                            )
+                            .border(
+                                width = (0.8f + 0.45f * capsuleFlash).dp,
+                                color = androidx.compose.ui.graphics.lerp(
+                                    Color(0x26FFFFFF),
+                                    LiveRed.copy(alpha = 0.72f),
+                                    capsuleFlash
+                                ),
+                                shape = RoundedCornerShape(14.dp)
+                            )
                             .padding(
                                 horizontal = if (metrics.isCompactWidth) 8.dp else 12.dp,
                                 vertical = if (metrics.isCompactHeight) 5.dp else 7.dp
@@ -655,11 +690,18 @@ private fun LiquidNumKey(
     onClick: () -> Unit
 ) {
     val metrics = LocalPopupMetrics.current
+    val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.90f,
         pressedIconScale = 0.87f,
         enabled = enabled
     )
+    val enabledFactorRaw by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(80) else tween(180, easing = FastOutSlowInEasing),
+        label = "KeyEnabledFactor"
+    )
+    val enabledFactor = enabledFactorRaw.coerceIn(0f, 1f)
     val glow = visualState.animatedHighlightFactor(enabled)
     val animatedElevation by animateDpAsState(
         targetValue = when {
@@ -667,16 +709,16 @@ private fun LiquidNumKey(
             visualState.isPressedState -> 2.dp
             else -> 6.dp
         },
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
         label = "KeyElevation"
     )
 
     val shape = RoundedCornerShape(14.dp)
-    val textColor = when {
-        !enabled -> MutedText.copy(alpha = 0.42f)
-        isAction -> LiveRed
-        else -> HighlightWhite
-    }
+    val textColor = androidx.compose.ui.graphics.lerp(
+        MutedText.copy(alpha = 0.42f),
+        if (isAction) LiveRed else HighlightWhite,
+        enabledFactor
+    )
 
     Box(
         modifier = modifier
@@ -688,15 +730,23 @@ private fun LiquidNumKey(
                 elevation = animatedElevation,
                 shape = shape,
                 ambientColor = AmoledBlack,
-                spotColor = if (isAction) LiveRed.copy(alpha = 0.48f) else AmoledBlack
+                spotColor = if (isAction) LiveRed.copy(alpha = 0.48f * enabledFactor) else AmoledBlack
             )
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    colors = when {
-                        !enabled -> listOf(Color(0x3D09090B), Color(0x55040406))
-                        isAction -> listOf(Color(0xE628050E), Color(0xEE130206), Color(0xF5070103))
-                        else -> listOf(Color(0xD91A1A22), Color(0xE60D0D12), Color(0xF0050507))
+                    colors = if (isAction) {
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(Color(0x3D09090B), Color(0xE628050E), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0x55040406), Color(0xEE130206), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0x55040406), Color(0xF5070103), enabledFactor)
+                        )
+                    } else {
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(Color(0x3D09090B), Color(0xD91A1A22), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0x55040406), Color(0xE60D0D12), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0x55040406), Color(0xF0050507), enabledFactor)
+                        )
                     }
                 )
             )
@@ -706,12 +756,12 @@ private fun LiquidNumKey(
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 14.dp.toPx()
 
-                if (enabled) {
+                if (enabledFactor > 0.02f) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                HighlightWhite.copy(alpha = 0.16f + 0.18f * glow),
-                                HighlightWhite.copy(alpha = 0.03f),
+                                HighlightWhite.copy(alpha = (0.16f + 0.18f * glow) * enabledFactor),
+                                HighlightWhite.copy(alpha = 0.03f * enabledFactor),
                                 Color.Transparent
                             ),
                             startY = 0f,

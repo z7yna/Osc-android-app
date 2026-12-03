@@ -156,7 +156,7 @@ object OscMotion {
 
     /**
      * Coordinated mode-switch transformation across OSC MK6, OSC MS, and OSC SFC.
-     * Pairs subtle directional depth glide with sharedBounds morphing of Origin & Target cards.
+     * Pairs subtle directional depth glide with smooth spring size interpolation inside cards.
      */
     fun modeSwitchTransition(forward: Boolean, reducedMotion: Boolean): ContentTransform {
         if (reducedMotion) {
@@ -173,6 +173,9 @@ object OscMotion {
             if (forward) (fullWidth * 0.06f).toInt() else -(fullWidth * 0.06f).toInt()
         } + fadeIn(
             animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
+        ) + scaleIn(
+            initialScale = 0.985f,
+            animationSpec = sheetScaleSpring()
         )
 
         val exit = slideOutHorizontally(
@@ -186,7 +189,7 @@ object OscMotion {
         return ContentTransform(
             targetContentEnter = enter,
             initialContentExit = exit,
-            sizeTransform = SizeTransform(clip = false)
+            sizeTransform = SizeTransform(clip = false) { _, _ -> layoutSizeSpring() }
         )
     }
 
@@ -211,6 +214,76 @@ object OscMotion {
             initialContentExit = exit,
             sizeTransform = SizeTransform(clip = false)
         )
+    }
+
+    /**
+     * Dynamic-height panel crossfade with spring size interpolation to eliminate layout jumps
+     * when cards switch between empty and populated states or between different matrices.
+     */
+    fun panelCrossfadeWithSize(reducedMotion: Boolean): ContentTransform {
+        if (reducedMotion) {
+            return ContentTransform(
+                targetContentEnter = fadeIn(tween(90)),
+                initialContentExit = fadeOut(tween(70)),
+                sizeTransform = SizeTransform(clip = false)
+            )
+        }
+
+        val enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.975f, animationSpec = sheetScaleSpring())
+        val exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.98f, animationSpec = sheetScaleSpring())
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false) { _, _ -> layoutSizeSpring() }
+        )
+    }
+
+    /**
+     * Subtle crisp rolling tick for live numeric readouts, metrics, and button label confirmation states.
+     */
+    fun numericTickTransition(reducedMotion: Boolean): ContentTransform {
+        if (reducedMotion) {
+            return ContentTransform(
+                targetContentEnter = fadeIn(tween(75)),
+                initialContentExit = fadeOut(tween(65)),
+                sizeTransform = SizeTransform(clip = false)
+            )
+        }
+        val enter = slideInVertically(
+            initialOffsetY = { (it * 0.28f).toInt() },
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+        ) + fadeIn(tween(170, easing = FastOutSlowInEasing))
+        val exit = slideOutVertically(
+            targetOffsetY = { -(it * 0.24f).toInt() },
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
+        ) + fadeOut(tween(120, easing = FastOutSlowInEasing))
+        return ContentTransform(
+            targetContentEnter = enter,
+            initialContentExit = exit,
+            sizeTransform = SizeTransform(clip = false)
+        )
+    }
+
+    fun floatingMenuEnter(reducedMotion: Boolean): EnterTransition {
+        if (reducedMotion) return fadeIn(tween(90))
+        return fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+            scaleIn(initialScale = 0.94f, animationSpec = sheetScaleSpring()) +
+            slideInVertically(
+                initialOffsetY = { -(it * 0.12f).toInt() },
+                animationSpec = sheetSlideSpring()
+            )
+    }
+
+    fun floatingMenuExit(reducedMotion: Boolean): ExitTransition {
+        if (reducedMotion) return fadeOut(tween(75))
+        return fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 0.95f, animationSpec = sheetScaleSpring()) +
+            slideOutVertically(
+                targetOffsetY = { -(it * 0.08f).toInt() },
+                animationSpec = sheetSlideSpring()
+            )
     }
 
     fun keypadEnter(reducedMotion: Boolean): EnterTransition {

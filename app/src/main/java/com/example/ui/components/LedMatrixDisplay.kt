@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,7 +74,7 @@ fun LedMatrixDisplay(
 
         AnimatedContent(
             targetState = isSfcDisplay,
-            transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+            transitionSpec = { OscMotion.panelCrossfadeWithSize(reducedMotion) },
             label = "MatrixBodyTransition",
             modifier = Modifier.fillMaxWidth()
         ) { sfc ->
@@ -288,7 +289,11 @@ private fun LedBulb(
     val reducedMotion = LocalReducedMotion.current
     val onProgressRaw by animateFloatAsState(
         targetValue = if (isOn) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(80) else tween(210, easing = FastOutSlowInEasing),
+        animationSpec = if (reducedMotion) {
+            tween(80)
+        } else {
+            androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f)
+        },
         label = "LedBulbIllumination"
     )
     val onProgress = onProgressRaw.coerceIn(0f, 1f)
@@ -316,23 +321,19 @@ private fun LedBulb(
                 width = 0.9.dp,
                 color = rimColor,
                 shape = CircleShape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (onProgress > 0.05f) {
-            val specularSize = (bulbSize * 0.28f).coerceAtLeast(2.5.dp)
-            Box(
-                modifier = Modifier
-                    .size(specularSize)
-                    .offset(x = (-1.2).dp, y = (-1.2).dp)
-                    .graphicsLayer {
-                        alpha = onProgress
-                        scaleX = 0.6f + 0.4f * onProgress
-                        scaleY = 0.6f + 0.4f * onProgress
-                    }
-                    .clip(CircleShape)
-                    .background(HighlightWhite.copy(alpha = 0.9f))
             )
-        }
-    }
+            .drawBehind {
+                if (onProgress > 0.02f) {
+                    val specularRadius = (size.minDimension * (0.10f + 0.06f * onProgress)).coerceAtLeast(1f)
+                    drawCircle(
+                        color = HighlightWhite.copy(alpha = 0.9f * onProgress),
+                        radius = specularRadius,
+                        center = androidx.compose.ui.geometry.Offset(
+                            x = size.width * 0.34f,
+                            y = size.height * 0.34f
+                        )
+                    )
+                }
+            }
+    )
 }

@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -94,6 +96,7 @@ fun GlassActionButton(
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
     val metrics = LocalPopupMetrics.current
+    val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.955f,
         pressedIconScale = 0.86f,
@@ -102,6 +105,12 @@ fun GlassActionButton(
     var touchPos by remember { mutableStateOf<Offset?>(null) }
     var btnSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val enabledFactorRaw by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(90) else tween(200, easing = FastOutSlowInEasing),
+        label = "GlassBtnEnabledFactor"
+    )
+    val enabledFactor = enabledFactorRaw.coerceIn(0f, 1f)
     val touchGlow = visualState.animatedHighlightFactor(enabled)
     val animatedElevation by animateDpAsState(
         targetValue = when {
@@ -110,13 +119,18 @@ fun GlassActionButton(
             isPrimaryRed -> 18.dp
             else -> 8.dp
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
         label = "GlassBtnElevation"
     )
     val animatedTouch by animateOffsetAsState(
         targetValue = touchPos ?: Offset(btnSize.width * 0.5f, btnSize.height * 0.2f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "GlassBtnTouch"
+    )
+    val animatedTextColor by animateColorAsState(
+        targetValue = if (enabled) HighlightWhite else MutedText,
+        animationSpec = if (reducedMotion) tween(80) else OscMotion.colorTween(190),
+        label = "GlassBtnTextColor"
     )
 
     val shape = RoundedCornerShape(999.dp)
@@ -144,19 +158,30 @@ fun GlassActionButton(
                 elevation = animatedElevation,
                 shape = shape,
                 ambientColor = AmoledBlack,
-                spotColor = if (enabled && isPrimaryRed) {
-                    LiveRed.copy(alpha = 0.55f + 0.25f * touchGlow)
+                spotColor = if (isPrimaryRed) {
+                    androidx.compose.ui.graphics.lerp(
+                        Crimson.copy(alpha = 0.14f),
+                        LiveRed.copy(alpha = 0.55f + 0.25f * touchGlow),
+                        enabledFactor
+                    )
                 } else {
-                    Crimson.copy(alpha = 0.2f + 0.2f * touchGlow)
+                    Crimson.copy(alpha = (0.2f + 0.2f * touchGlow) * enabledFactor)
                 }
             )
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    colors = when {
-                        !enabled -> listOf(Color(0x99121216), Color(0xB309090B))
-                        isPrimaryRed -> listOf(Color(0xE63D0612), Color(0xE61F0208), Color(0xF20D0104))
-                        else -> listOf(Color(0xD918181D), Color(0xE60B0B0F))
+                    colors = if (isPrimaryRed) {
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(Color(0x99121216), Color(0xE63D0612), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0xB309090B), Color(0xE61F0208), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0xCC060608), Color(0xF20D0104), enabledFactor)
+                        )
+                    } else {
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(Color(0x99121216), Color(0xD918181D), enabledFactor),
+                            androidx.compose.ui.graphics.lerp(Color(0xB309090B), Color(0xE60B0B0F), enabledFactor)
+                        )
                     }
                 )
             )
@@ -166,12 +191,12 @@ fun GlassActionButton(
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val radius = h / 2f
 
-                if (enabled && isPrimaryRed) {
+                if (isPrimaryRed && enabledFactor > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                LiveRed.copy(alpha = 0.26f + 0.26f * touchGlow),
-                                Crimson.copy(alpha = 0.14f + 0.10f * touchGlow),
+                                LiveRed.copy(alpha = (0.26f + 0.26f * touchGlow) * enabledFactor),
+                                Crimson.copy(alpha = (0.14f + 0.10f * touchGlow) * enabledFactor),
                                 Color.Transparent
                             ),
                             center = animatedTouch,
@@ -185,7 +210,7 @@ fun GlassActionButton(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = if (enabled) 0.20f + 0.14f * touchGlow else 0.06f),
+                            HighlightWhite.copy(alpha = (0.06f + 0.14f * enabledFactor) + 0.14f * touchGlow),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -198,7 +223,7 @@ fun GlassActionButton(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = if (enabled) 0.28f * touchGlow else 0f),
+                            HighlightWhite.copy(alpha = 0.28f * touchGlow * enabledFactor),
                             Color.Transparent
                         ),
                         center = animatedTouch,
@@ -211,9 +236,25 @@ fun GlassActionButton(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = if (enabled) 0.55f + 0.28f * touchGlow else 0.18f),
-                            if (enabled && isPrimaryRed) LiveRed.copy(alpha = 0.78f + 0.18f * touchGlow) else GlassHairlineWhite,
-                            if (enabled && isPrimaryRed) DeepRed else Color(0x33FFFFFF)
+                            HighlightWhite.copy(alpha = (0.18f + 0.37f * enabledFactor) + 0.28f * touchGlow),
+                            if (isPrimaryRed) {
+                                androidx.compose.ui.graphics.lerp(
+                                    Color(0x28FFFFFF),
+                                    LiveRed.copy(alpha = 0.78f + 0.18f * touchGlow),
+                                    enabledFactor
+                                )
+                            } else {
+                                androidx.compose.ui.graphics.lerp(
+                                    Color(0x20FFFFFF),
+                                    GlassHairlineWhite,
+                                    enabledFactor
+                                )
+                            },
+                            if (isPrimaryRed) {
+                                androidx.compose.ui.graphics.lerp(Color(0x22FFFFFF), DeepRed, enabledFactor)
+                            } else {
+                                Color(0x33FFFFFF)
+                            }
                         )
                     ),
                     cornerRadius = CornerRadius(radius, radius),
@@ -257,15 +298,21 @@ fun GlassActionButton(
                     }
                     Spacer(modifier = Modifier.width(if (metrics.isCompactWidth) 6.dp else 8.dp))
                 }
-                Text(
-                    text = text,
-                    style = OscTextStyles.SectionTitle.copy(
-                        fontSize = if (metrics.isCompactWidth) 11.5.sp else OscTextStyles.SectionTitle.fontSize
-                    ),
-                    color = if (enabled) HighlightWhite else MutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                AnimatedContent(
+                    targetState = text,
+                    transitionSpec = { OscMotion.numericTickTransition(reducedMotion) },
+                    label = "GlassActionBtnText"
+                ) { animatedText ->
+                    Text(
+                        text = animatedText,
+                        style = OscTextStyles.SectionTitle.copy(
+                            fontSize = if (metrics.isCompactWidth) 11.5.sp else OscTextStyles.SectionTitle.fontSize
+                        ),
+                        color = animatedTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -291,6 +338,19 @@ fun LiquidGlassWell(
         pressedIconScale = 0.92f
     )
     val pressGlow = visualState.animatedHighlightFactor()
+
+    // Subtle glass specular shimmer when preset or mode switch updates an inactive well's value
+    val valueUpdateShimmer = remember { Animatable(0f) }
+    var lastObservedValue by remember { mutableStateOf(value) }
+    LaunchedEffect(value) {
+        if (value != lastObservedValue) {
+            lastObservedValue = value
+            if (!isActive && !reducedMotion) {
+                valueUpdateShimmer.snapTo(0.85f)
+                valueUpdateShimmer.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+            }
+        }
+    }
 
     val activeProgress by animateFloatAsState(
         targetValue = if (isActive) 1f else 0f,
@@ -344,7 +404,7 @@ fun LiquidGlassWell(
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 14.dp.toPx()
 
-                val combinedGlow = max(activeProgress, pressGlow * 0.75f)
+                val combinedGlow = maxOf(activeProgress, pressGlow * 0.75f, valueUpdateShimmer.value * 0.55f)
                 if (combinedGlow > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(

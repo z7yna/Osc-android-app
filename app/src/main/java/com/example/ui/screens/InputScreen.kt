@@ -14,8 +14,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -617,7 +619,7 @@ private fun RecentHistoryStripCard(
         AnimatedContent(
             targetState = history.take(2),
             contentKey = { entries -> entries.map { it.id } },
-            transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+            transitionSpec = { OscMotion.panelCrossfadeWithSize(reducedMotion) },
             label = "RecentHistoryContent"
         ) { recentEntries ->
             if (recentEntries.isEmpty()) {
@@ -935,7 +937,10 @@ private fun TargetCard(
                 enter = if (reducedMotion) {
                     fadeIn(tween(90))
                 } else {
-                    fadeIn(tween(200)) + scaleIn(
+                    expandHorizontally(
+                        expandFrom = Alignment.End,
+                        animationSpec = OscMotion.layoutSizeSpring()
+                    ) + fadeIn(tween(200)) + scaleIn(
                         initialScale = 0.92f,
                         animationSpec = OscMotion.sheetScaleSpring()
                     )
@@ -943,7 +948,10 @@ private fun TargetCard(
                 exit = if (reducedMotion) {
                     fadeOut(tween(75))
                 } else {
-                    fadeOut(tween(150)) + scaleOut(
+                    shrinkHorizontally(
+                        shrinkTowards = Alignment.End,
+                        animationSpec = OscMotion.layoutSizeSpring()
+                    ) + fadeOut(tween(150)) + scaleOut(
                         targetScale = 0.92f,
                         animationSpec = OscMotion.sheetScaleSpring()
                     )

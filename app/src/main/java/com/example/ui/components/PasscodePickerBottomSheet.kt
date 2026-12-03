@@ -142,16 +142,17 @@ fun PasscodePickerBottomSheet(
         val startTop: androidx.compose.ui.unit.Dp
         val startWidth: androidx.compose.ui.unit.Dp
         val startHeight: androidx.compose.ui.unit.Dp
-        if (hasValidAnchor && anchor != null) {
+        if (hasValidAnchor) {
+            val validAnchor = anchor!!
             with(density) {
-                val localLeftPx = (anchor.left - overlayOriginInRoot.x)
+                val localLeftPx = (validAnchor.left - overlayOriginInRoot.x)
                     .coerceIn(0f, maxWidth.toPx() - 40f)
-                val localTopPx = (anchor.top - overlayOriginInRoot.y)
+                val localTopPx = (validAnchor.top - overlayOriginInRoot.y)
                     .coerceIn(0f, maxHeight.toPx() - 32f)
                 startLeft = localLeftPx.toDp()
                 startTop = localTopPx.toDp()
-                startWidth = anchor.width.coerceAtLeast(48f).toDp()
-                startHeight = anchor.height.coerceAtLeast(32f).toDp()
+                startWidth = validAnchor.width.coerceAtLeast(48f).toDp()
+                startHeight = validAnchor.height.coerceAtLeast(32f).toDp()
             }
         } else if (reducedMotion) {
             startLeft = targetLeft
@@ -206,6 +207,26 @@ fun PasscodePickerBottomSheet(
                         )
                     )
                 )
+                .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 1f || h <= 1f) return@drawBehind
+                    val glintX = w * (0.25f + 0.50f * p)
+                    val glowR = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                LiveRed.copy(alpha = 0.14f * p),
+                                HighlightWhite.copy(alpha = 0.05f * p),
+                                Color.Transparent
+                            ),
+                            center = Offset(glintX, h * 0.08f),
+                            radius = glowR
+                        ),
+                        radius = glowR,
+                        center = Offset(glintX, h * 0.08f)
+                    )
+                }
                 .border(
                     width = 1.2.dp,
                     brush = Brush.verticalGradient(
@@ -423,18 +444,25 @@ private fun PasscodeCell(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.93f,
         pressedIconScale = 0.86f
     )
     val pressGlow = visualState.animatedHighlightFactor()
+    val selFactorRaw by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = if (reducedMotion) androidx.compose.animation.core.tween(80) else OscMotion.microSpring(),
+        label = "PasscodeCellSelection"
+    )
+    val sel = selFactorRaw.coerceIn(0f, 1f)
     val animatedElevation by animateDpAsState(
         targetValue = when {
             visualState.isPressedState -> 2.dp
             isSelected -> 10.dp
             else -> 2.dp
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = if (reducedMotion) androidx.compose.animation.core.tween(80) else OscMotion.dpSpring(),
         label = "PasscodeCellElevation"
     )
 
@@ -452,16 +480,15 @@ private fun PasscodeCell(
             .shadow(
                 elevation = animatedElevation,
                 shape = shape,
-                spotColor = if (isSelected) LiveRed else AmoledBlack
+                spotColor = androidx.compose.ui.graphics.lerp(AmoledBlack, LiveRed, sel)
             )
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    colors = if (isSelected) {
-                        listOf(Color(0xE659081B), Color(0xF22B020B))
-                    } else {
-                        listOf(Color(0xD918181F), Color(0xEB0C0C10))
-                    }
+                    colors = listOf(
+                        androidx.compose.ui.graphics.lerp(Color(0xD918181F), Color(0xE659081B), sel),
+                        androidx.compose.ui.graphics.lerp(Color(0xEB0C0C10), Color(0xF22B020B), sel)
+                    )
                 )
             )
             .drawBehind {
@@ -485,16 +512,12 @@ private fun PasscodeCell(
                 }
             }
             .border(
-                width = if (isSelected) 1.3.dp else (0.8f + 0.35f * pressGlow).dp,
+                width = (0.8f + 0.5f * sel + 0.35f * pressGlow).dp,
                 brush = Brush.verticalGradient(
-                    colors = if (isSelected) {
-                        listOf(HighlightWhite.copy(alpha = 0.75f + 0.2f * pressGlow), LiveRed)
-                    } else {
-                        listOf(
-                            HighlightWhite.copy(alpha = 0.20f + 0.35f * pressGlow),
-                            Color(0x18FFFFFF)
-                        )
-                    }
+                    colors = listOf(
+                        HighlightWhite.copy(alpha = (0.20f + 0.55f * sel + 0.20f * pressGlow).coerceIn(0f, 1f)),
+                        androidx.compose.ui.graphics.lerp(Color(0x18FFFFFF), LiveRed, sel)
+                    )
                 ),
                 shape = shape
             )
@@ -523,7 +546,6 @@ private fun PasscodeCell(
                     scaleY = visualState.iconScale
                 }
         ) {
-            val reducedMotion = LocalReducedMotion.current
             AnimatedVisibility(
                 visible = isSelected,
                 enter = OscMotion.badgeEnter(reducedMotion),

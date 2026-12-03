@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -320,7 +321,7 @@ fun HistoryScreen(
                 AnimatedContent(
                     targetState = history.firstOrNull(),
                     contentKey = { it?.id ?: -1L },
-                    transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+                    transitionSpec = { OscMotion.panelCrossfadeWithSize(reducedMotion) },
                     label = "HistoryHeroSlotTransition",
                     modifier = Modifier.fillMaxWidth()
                 ) { topEntry ->
@@ -386,9 +387,18 @@ fun HistoryScreen(
                 }
             }
 
+            // Retain tail entries across exit animation so clearing history collapses #2..#5 smoothly
+            var retainedTailEntries by remember { mutableStateOf(history.drop(1)) }
             if (history.size > 1) {
+                retainedTailEntries = history.drop(1)
+            }
+            AnimatedVisibility(
+                visible = history.size > 1,
+                enter = OscMotion.sectionExpandEnter(reducedMotion),
+                exit = OscMotion.sectionExpandExit(reducedMotion)
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    history.drop(1).forEachIndexed { offsetIdx, entry ->
+                    retainedTailEntries.forEachIndexed { offsetIdx, entry ->
                         val index = offsetIdx + 1
                         val isShown = reducedMotion || revealedCount > index
                         val revealProgress by animateFloatAsState(

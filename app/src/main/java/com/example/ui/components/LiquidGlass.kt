@@ -135,16 +135,21 @@ fun AmoledRedAtmosphereBackground(
     @Suppress("UNUSED_PARAMETER") centerpieceGlowYFraction: Float = 0.15f,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "LiveRedRoots")
-    val animTime by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat() * 12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 56000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "RootsTime"
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val animTime = if (reducedMotion) {
+        0f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "LiveRedRoots")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat() * 12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 56000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "RootsTime"
+        ).value
+    }
 
     val roots = remember {
         listOf(
@@ -476,43 +481,56 @@ fun LiquidGlassSurface(
     }
     val targetPos = pointerPos ?: restingPos
 
+    val reducedMotion = LocalReducedMotion.current
     val animatedTouchPos by animateOffsetAsState(
         targetValue = targetPos,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isTouched) Spring.StiffnessMedium else Spring.StiffnessLow
-        ),
+        animationSpec = if (reducedMotion) {
+            tween(80)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = if (isTouched) Spring.StiffnessMedium else Spring.StiffnessLow
+            )
+        },
         label = "GlassTouchPos"
     )
     val touchGlow by animateFloatAsState(
         targetValue = if (isTouched) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
+        animationSpec = if (reducedMotion) {
+            tween(80)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        },
         label = "GlassTouchGlow"
     )
     val highlightFactor by animateFloatAsState(
         targetValue = if (isHighlighted) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(90) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "GlassHighlight"
     )
     val animatedBorderColor by animateColorAsState(
         targetValue = if (isHighlighted) LiveRed.copy(alpha = 0.72f) else accentRimColor.copy(alpha = 0.42f),
-        animationSpec = tween(260),
+        animationSpec = tween(if (reducedMotion) 90 else 240),
         label = "GlassRimColor"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "GlassSheen")
-    val glassTime by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "GlassTime"
-    )
+    val glassTime = if (reducedMotion) {
+        0f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "GlassSheen")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(14000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "GlassTime"
+        ).value
+    }
 
     val glassShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -727,6 +745,13 @@ fun LiquidCircularPlayButton(
     var touchOffset by remember { mutableStateOf<Offset?>(null) }
     var orbSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val reducedMotion = LocalReducedMotion.current
+    val enabledFactorRaw by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(90) else tween(220, easing = FastOutSlowInEasing),
+        label = "PlayOrbEnabledFactor"
+    )
+    val enabledFactor = enabledFactorRaw.coerceIn(0f, 1f)
     val touchGlow = visualState.animatedHighlightFactor(enabled)
     val animatedElevation by animateDpAsState(
         targetValue = when {
@@ -734,36 +759,43 @@ fun LiquidCircularPlayButton(
             visualState.isPressedState -> 6.dp
             else -> 18.dp
         },
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
         label = "PlayOrbElevation"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "PlayOrbAmbient")
-    val rimAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(8000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "PlayOrbRimAngle"
-    )
-    val auraPulse by infiniteTransition.animateFloat(
-        initialValue = 0.80f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "PlayOrbAuraPulse"
-    )
+    val rimAngle: Float
+    val auraPulse: Float
+    if (reducedMotion || !enabled) {
+        rimAngle = 0f
+        auraPulse = 0.90f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "PlayOrbAmbient")
+        rimAngle = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(8000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "PlayOrbRimAngle"
+        ).value
+        auraPulse = infiniteTransition.animateFloat(
+            initialValue = 0.80f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "PlayOrbAuraPulse"
+        ).value
+    }
 
     val restingSpecular = remember(orbSize) {
         Offset(orbSize.width * 0.34f, orbSize.height * 0.24f)
     }
     val activeSpecular by animateOffsetAsState(
         targetValue = touchOffset ?: restingSpecular,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "PlayOrbSpecular"
     )
 
@@ -783,7 +815,7 @@ fun LiquidCircularPlayButton(
                         val r = (size.minDimension / 2f).coerceAtLeast(1f)
                         if (size.width <= 1f || size.height <= 1f) return@drawBehind
                         val c = Offset(size.width / 2f, size.height / 2f)
-                        val glowAlpha = if (enabled) 0.34f * auraPulse + 0.24f * touchGlow else 0.08f
+                        val glowAlpha = (0.08f + (0.34f * auraPulse - 0.08f) * enabledFactor) + 0.24f * touchGlow
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
@@ -839,23 +871,16 @@ fun LiquidCircularPlayButton(
                         elevation = animatedElevation,
                         shape = CircleShape,
                         ambientColor = AmoledBlack,
-                        spotColor = if (enabled) LiveRed else DeepRed
+                        spotColor = androidx.compose.ui.graphics.lerp(DeepRed, LiveRed, enabledFactor)
                     )
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            colors = if (enabled) {
-                                listOf(
-                                    Color(0xE622050C),
-                                    Color(0xEE0D0406),
-                                    Color(0xFA030304)
-                                )
-                            } else {
-                                listOf(
-                                    Color(0xCC111114),
-                                    Color(0xE6060608)
-                                )
-                            }
+                            colors = listOf(
+                                androidx.compose.ui.graphics.lerp(Color(0xCC111114), Color(0xE622050C), enabledFactor),
+                                androidx.compose.ui.graphics.lerp(Color(0xE6060608), Color(0xEE0D0406), enabledFactor),
+                                Color(0xFA030304)
+                            )
                         )
                     )
                     .liquidGlassClickable(
@@ -872,12 +897,12 @@ fun LiquidCircularPlayButton(
                         if (r <= 2f) return@drawBehind
                         val c = Offset(size.width / 2f, size.height / 2f)
 
-                        if (enabled) {
+                        if (enabledFactor > 0.01f) {
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        LiveRed.copy(alpha = 0.25f + 0.24f * touchGlow),
-                                        Crimson.copy(alpha = 0.14f + 0.08f * touchGlow),
+                                        LiveRed.copy(alpha = (0.25f + 0.24f * touchGlow) * enabledFactor),
+                                        Crimson.copy(alpha = (0.14f + 0.08f * touchGlow) * enabledFactor),
                                         Color.Transparent
                                     ),
                                     center = c,
@@ -891,7 +916,7 @@ fun LiquidCircularPlayButton(
                         drawCircle(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = if (enabled) 0.26f + 0.14f * touchGlow else 0.10f),
+                                    HighlightWhite.copy(alpha = (0.10f + 0.16f * enabledFactor) + 0.14f * touchGlow),
                                     HighlightWhite.copy(alpha = 0.05f),
                                     Color.Transparent
                                 ),
@@ -905,8 +930,8 @@ fun LiquidCircularPlayButton(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = if (enabled) 0.36f + 0.38f * touchGlow else 0.12f),
-                                    LiveRed.copy(alpha = if (enabled) 0.20f * touchGlow else 0f),
+                                    HighlightWhite.copy(alpha = (0.12f + 0.24f * enabledFactor) + 0.38f * touchGlow),
+                                    LiveRed.copy(alpha = 0.20f * touchGlow * enabledFactor),
                                     Color.Transparent
                                 ),
                                 center = activeSpecular,
@@ -933,21 +958,33 @@ fun LiquidCircularPlayButton(
                         rotate(degrees = rimAngle + 28f * touchGlow, pivot = c) {
                             drawCircle(
                                 brush = Brush.sweepGradient(
-                                    colors = if (enabled) {
-                                        listOf(
-                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow),
-                                            LiveRed.copy(alpha = 0.82f),
-                                            DeepRed.copy(alpha = 0.35f),
-                                            ChromaticCyanEdge.copy(alpha = 0.35f + 0.20f * touchGlow),
-                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow)
-                                        )
-                                    } else {
-                                        listOf(
+                                    colors = listOf(
+                                        androidx.compose.ui.graphics.lerp(
                                             SecondaryText.copy(alpha = 0.25f),
-                                            MutedText.copy(alpha = 0.12f),
-                                            SecondaryText.copy(alpha = 0.25f)
+                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow),
+                                            enabledFactor
+                                        ),
+                                        androidx.compose.ui.graphics.lerp(
+                                            MutedText.copy(alpha = 0.15f),
+                                            LiveRed.copy(alpha = 0.82f),
+                                            enabledFactor
+                                        ),
+                                        androidx.compose.ui.graphics.lerp(
+                                            SecondaryText.copy(alpha = 0.18f),
+                                            DeepRed.copy(alpha = 0.35f),
+                                            enabledFactor
+                                        ),
+                                        androidx.compose.ui.graphics.lerp(
+                                            MutedText.copy(alpha = 0.15f),
+                                            ChromaticCyanEdge.copy(alpha = 0.35f + 0.20f * touchGlow),
+                                            enabledFactor
+                                        ),
+                                        androidx.compose.ui.graphics.lerp(
+                                            SecondaryText.copy(alpha = 0.25f),
+                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow),
+                                            enabledFactor
                                         )
-                                    },
+                                    ),
                                     center = c
                                 ),
                                 radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
@@ -991,10 +1028,10 @@ fun LiquidCircularPlayButton(
                             close()
                         }
 
-                        if (enabled) {
+                        if (enabledFactor > 0.01f) {
                             drawPath(
                                 path = playPath,
-                                color = LiveRed.copy(alpha = 0.40f + 0.28f * touchGlow),
+                                color = LiveRed.copy(alpha = (0.40f + 0.28f * touchGlow) * enabledFactor),
                                 style = Stroke(
                                     width = (4.5f + 1.5f * touchGlow).dp.toPx(),
                                     join = StrokeJoin.Round
@@ -1005,18 +1042,11 @@ fun LiquidCircularPlayButton(
                         drawPath(
                             path = playPath,
                             brush = Brush.verticalGradient(
-                                colors = if (enabled) {
-                                    listOf(
-                                        Color(0xFFFF5277),
-                                        LiveRed,
-                                        Crimson
-                                    )
-                                } else {
-                                    listOf(
-                                        SecondaryText.copy(alpha = 0.45f),
-                                        MutedText.copy(alpha = 0.35f)
-                                    )
-                                }
+                                colors = listOf(
+                                    androidx.compose.ui.graphics.lerp(SecondaryText.copy(alpha = 0.45f), Color(0xFFFF5277), enabledFactor),
+                                    androidx.compose.ui.graphics.lerp(MutedText.copy(alpha = 0.40f), LiveRed, enabledFactor),
+                                    androidx.compose.ui.graphics.lerp(MutedText.copy(alpha = 0.35f), Crimson, enabledFactor)
+                                )
                             )
                         )
 
@@ -1024,8 +1054,8 @@ fun LiquidCircularPlayButton(
                             path = playPath,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = if (enabled) 0.92f else 0.25f),
-                                    LiveRed.copy(alpha = if (enabled) 0.55f + 0.25f * touchGlow else 0.10f)
+                                    HighlightWhite.copy(alpha = 0.25f + 0.67f * enabledFactor),
+                                    LiveRed.copy(alpha = 0.10f + (0.45f + 0.25f * touchGlow) * enabledFactor)
                                 )
                             ),
                             style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)

@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -149,6 +151,14 @@ fun ResultsScreen(
         }
     }
 
+    var isCopied by remember { mutableStateOf(false) }
+    LaunchedEffect(isCopied) {
+        if (isCopied) {
+            delay(1800L)
+            isCopied = false
+        }
+    }
+
     val copySolutionToClipboard = {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val isSfc = state.cannonVariant == CannonOriginVariant.OSC_SFC
@@ -201,6 +211,7 @@ fun ResultsScreen(
 
         val clip = ClipData.newPlainText("OSC Firing Solution", text)
         clipboard.setPrimaryClip(clip)
+        isCopied = true
         Toast.makeText(context, "Firing solution copied to clipboard!", Toast.LENGTH_SHORT).show()
     }
 
@@ -273,7 +284,11 @@ fun ResultsScreen(
 
                 Box(modifier = Modifier.weight(1.25f)) {
                     GlassActionButton(
-                        text = if (metrics.isVeryNarrowWidth) "COPY" else "COPY SOLUTION",
+                        text = when {
+                            isCopied -> "COPIED"
+                            metrics.isVeryNarrowWidth -> "COPY"
+                            else -> "COPY SOLUTION"
+                        },
                         onClick = copySolutionToClipboard,
                         isPrimaryRed = true,
                         modifier = Modifier
@@ -292,16 +307,22 @@ fun ResultsScreen(
                                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
                                 label = "CopyIconLift"
                             )
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copy Solution",
-                                tint = HighlightWhite,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .graphicsLayer {
-                                        translationY = copyLift.dp.toPx()
-                                    }
-                            )
+                            AnimatedContent(
+                                targetState = isCopied,
+                                transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+                                label = "CopyIconState"
+                            ) { copied ->
+                                Icon(
+                                    imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                    contentDescription = if (copied) "Copied" else "Copy Solution",
+                                    tint = if (copied) StatusReadyGreen else HighlightWhite,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer {
+                                            translationY = copyLift.dp.toPx()
+                                        }
+                                )
+                            }
                         }
                     )
                 }
@@ -680,6 +701,7 @@ private fun RecessedMetricCard(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
     Box(
         modifier = modifier
             .shadow(4.dp, RoundedCornerShape(14.dp), ambientColor = AmoledBlack)
@@ -700,11 +722,17 @@ private fun RecessedMetricCard(
                 color = accentColor
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = value,
-                style = OscTextStyles.NumericHero,
-                color = HighlightWhite
-            )
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = { OscMotion.numericTickTransition(reducedMotion) },
+                label = "MetricValueTick"
+            ) { animatedValue ->
+                Text(
+                    text = animatedValue,
+                    style = OscTextStyles.NumericHero,
+                    color = HighlightWhite
+                )
+            }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = subtitle,

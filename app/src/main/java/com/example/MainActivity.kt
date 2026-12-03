@@ -105,7 +105,7 @@ fun FireControlApp(
                 val keypadWasOpen = showKeypadVisual
                 showKeypadVisual = false
                 if (keypadWasOpen && !reducedMotion) {
-                    delay(110L)
+                    delay(125L)
                 }
                 showDrawerVisual = true
             }
@@ -113,7 +113,7 @@ fun FireControlApp(
                 val drawerWasOpen = showDrawerVisual
                 showDrawerVisual = false
                 if (drawerWasOpen && !reducedMotion) {
-                    delay(110L)
+                    delay(130L)
                 }
                 showKeypadVisual = true
             }

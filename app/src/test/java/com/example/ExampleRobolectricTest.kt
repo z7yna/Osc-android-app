@@ -635,9 +635,9 @@ class ExampleRobolectricTest {
             }
         }
 
-        fun stepFrames(frames: Int = 35) {
+        fun stepFrames(frames: Int = 20, stepMs: Long = 32L) {
             for (i in 0 until frames) {
-                composeRule.mainClock.advanceTimeBy(16L)
+                composeRule.mainClock.advanceTimeBy(stepMs)
                 composeRule.waitForIdle()
             }
         }
@@ -650,49 +650,84 @@ class ExampleRobolectricTest {
         }
 
         composeRule.mainClock.autoAdvance = false
-        stepFrames(10)
+        stepFrames(8)
         composeRule.onNodeWithTag("origin_x_well").performScrollTo().assertIsDisplayed().assertHasNonZeroBounds("origin_x_well")
 
         // Tap Origin X well -> keypad opens frame-by-frame
         composeRule.onNodeWithTag("origin_x_well").performScrollTo().performClick()
-        stepFrames(30)
+        stepFrames(18)
         composeRule.onNodeWithTag("keypad_done").assertIsDisplayed().assertHasNonZeroBounds("keypad_done")
         composeRule.onNodeWithTag("keypad_1").performClick()
         composeRule.onNodeWithTag("keypad_6").performClick()
-        stepFrames(5)
+        stepFrames(4)
         composeRule.onNodeWithTag("keypad_done").performClick()
-        stepFrames(30)
+        stepFrames(18)
 
         // Tap passcode well -> drawer opens frame-by-frame -> close
         composeRule.onNodeWithTag("passcode_well").performScrollTo().performClick()
-        stepFrames(30)
+        stepFrames(18)
         composeRule.onNodeWithTag("passcode_drawer").assertIsDisplayed().assertHasNonZeroBounds("passcode_drawer")
         composeRule.onNodeWithTag("close_passcode_drawer").performClick()
-        stepFrames(30)
+        stepFrames(18)
 
         // Switch modes frame-by-frame: MK6 -> MS -> SFC -> MK6
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").performScrollTo().performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_ms")
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_sfc")
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").performScrollTo().performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_mk6")
 
         // Calculate -> Results -> History -> Clear -> Inputs frame-by-frame
         composeRule.onNodeWithTag("calculate_play_button").performScrollTo().assertHasNonZeroBounds("calculate_play_button").performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed().assertHasNonZeroBounds("copy_solution_button")
         composeRule.onNodeWithTag("results_history_button").performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed().assertHasNonZeroBounds("history_entry_0")
         composeRule.onNodeWithTag("history_clear_button").performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithText("NO FIRING SOLUTIONS STORED").assertIsDisplayed().assertHasNonZeroBounds("empty_history")
         composeRule.onNodeWithTag("history_back_button").performClick()
-        stepFrames(35)
+        stepFrames(20)
         composeRule.onNodeWithTag("calculate_play_button").assertIsDisplayed().assertHasNonZeroBounds("calculate_play_button_return")
+    }
+
+    @Test
+    fun `copy confirmation morph and multi-entry history clear transition cleanly`() {
+        val vm = FireControlViewModel(app)
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        // Log two solutions so History has both HERO_CARD (#0) and SECONDARY_CARD (#1)
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Verify Copy button transitions smoothly to COPIED state
+        composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("COPIED").assertIsDisplayed()
+
+        // Return, calculate second solution, open History, clear all entries
+        composeRule.onNodeWithTag("back_to_inputs_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("results_history_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_entry_1").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("history_clear_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NO FIRING SOLUTIONS STORED").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_entry_1").assertDoesNotExist()
     }
 }

@@ -64,6 +64,15 @@ fun OscSchematicCanvas(
     val animReach by animateFloatAsState(rawReach, vectorSpec, label = "RadarReach")
     val animAzimuth by animateFloatAsState(rawAzimuth, vectorSpec, label = "RadarAzimuth")
 
+    val sweepProgress = remember(result) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(result, reducedMotion) {
+        if (reducedMotion) {
+            sweepProgress.snapTo(1f)
+        } else {
+            sweepProgress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 280f))
+        }
+    }
+
     // Subtle radar acoustic ping synced strictly when target bearing meaningfully shifts
     var lastPingedAzimuth by remember { mutableStateOf<Double?>(null) }
     LaunchedEffect(result.azimuthDegrees) {
@@ -184,10 +193,10 @@ fun OscSchematicCanvas(
                     strokeWidth = 0.8.dp.toPx()
                 )
 
-                // 6. Animated Vector to Target
+                // 6. Animated Vector to Target (sweeps smoothly from center on reveal)
                 val targetOffset = Offset(
-                    center.x + animUnitX * radius * animReach,
-                    center.y + animUnitZ * radius * animReach
+                    center.x + animUnitX * radius * animReach * sweepProgress.value,
+                    center.y + animUnitZ * radius * animReach * sweepProgress.value
                 )
 
                 // 7. Animated Azimuth Sector Wedge
