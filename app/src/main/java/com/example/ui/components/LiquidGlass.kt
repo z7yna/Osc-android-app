@@ -6,8 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +36,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
 import kotlin.math.PI
 import kotlin.math.cos
@@ -84,7 +84,7 @@ private const val LIQUID_GLASS_SURFACE_SHADER_SRC = """
         float chromaticBias = clamp((uv.y - uv.x * 0.4) * 0.8 + 0.2, 0.0, 1.0);
         float3 rimColor = mix(white * 0.9, mix(crimson, liveRed, uHighlight), chromaticBias);
 
-        float topLight = smoothstep(0.50, 0.0, uv.y);
+        float topLight = 1.0 - smoothstep(0.0, 0.50, uv.y);
         float3 col = float3(0.0);
         float alpha = 0.0;
 
@@ -525,6 +525,9 @@ fun LiquidGlassSurface(
             null
         }
     }
+    val glassBrush = remember(glassShader) {
+        glassShader?.let { ShaderBrush(it) }
+    }
 
     val density = LocalDensity.current
     val cornerPx = with(density) { cornerRadius.toPx() }
@@ -588,14 +591,14 @@ fun LiquidGlassSurface(
                 )
 
                 var renderedShader = false
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassShader != null && glassBrush != null) {
                     try {
                         glassShader.setFloatUniform("uResolution", w, h)
                         glassShader.setFloatUniform("uTouch", animatedTouchPos.x, animatedTouchPos.y)
                         glassShader.setFloatUniform("uTouchGlow", touchGlow)
                         glassShader.setFloatUniform("uHighlight", highlightFactor)
                         glassShader.setFloatUniform("uTime", glassTime)
-                        drawRect(brush = ShaderBrush(glassShader))
+                        drawRect(brush = glassBrush)
                         renderedShader = true
                     } catch (_: Throwable) {
                         renderedShader = false
@@ -716,23 +719,23 @@ fun LiquidCircularPlayButton(
     orbDiameter: Dp = 56.dp,
     caption: String? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val visualState = rememberVisualHapticState(
+        pressedScale = 0.90f,
+        pressedIconScale = 0.84f,
+        enabled = enabled
+    )
     var touchOffset by remember { mutableStateOf<Offset?>(null) }
     var orbSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.90f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "PlayOrbScale"
-    )
-    val touchGlow by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "PlayOrbTouchGlow"
+    val touchGlow = visualState.animatedHighlightFactor(enabled)
+    val animatedElevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 3.dp
+            visualState.isPressedState -> 6.dp
+            else -> 18.dp
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "PlayOrbElevation"
     )
 
     val infiniteTransition = rememberInfiniteTransition(label = "PlayOrbAmbient")
@@ -772,14 +775,15 @@ fun LiquidCircularPlayButton(
             modifier = Modifier.size(orbDiameter + 12.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Soft crimson rim aura without RenderEffect offscreen buffer instability
+            // Soft crimson rim aura + one-shot long-press halo pulse
             Box(
                 modifier = Modifier
                     .size(orbDiameter + 10.dp)
                     .drawBehind {
                         val r = (size.minDimension / 2f).coerceAtLeast(1f)
                         if (size.width <= 1f || size.height <= 1f) return@drawBehind
-                        val glowAlpha = if (enabled) 0.34f * auraPulse + 0.18f * touchGlow else 0.08f
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val glowAlpha = if (enabled) 0.34f * auraPulse + 0.24f * touchGlow else 0.08f
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
@@ -790,6 +794,17 @@ fun LiquidCircularPlayButton(
                                 radius = r
                             )
                         )
+
+                        val lp = visualState.longPressPulse
+                        if (lp > 0.01f && lp < 0.99f) {
+                            val ringAlpha = (1f - lp) * 0.78f
+                            drawCircle(
+                                color = HighlightWhite.copy(alpha = ringAlpha * 0.85f),
+                                radius = (r * (0.72f + 0.28f * lp)).coerceAtLeast(1f),
+                                center = c,
+                                style = Stroke(width = (2.4f * (1f - lp * 0.55f)).dp.toPx())
+                            )
+                        }
                     }
             )
 
@@ -799,8 +814,8 @@ fun LiquidCircularPlayButton(
                     .size(orbDiameter)
                     .minimumInteractiveComponentSize()
                     .graphicsLayer {
-                        scaleX = pressScale
-                        scaleY = pressScale
+                        scaleX = visualState.containerScale
+                        scaleY = visualState.containerScale
                     }
                     .testTag("calculate_play_button")
                     .semantics {
@@ -821,7 +836,7 @@ fun LiquidCircularPlayButton(
                         }
                     }
                     .shadow(
-                        elevation = if (enabled) 18.dp else 4.dp,
+                        elevation = animatedElevation,
                         shape = CircleShape,
                         ambientColor = AmoledBlack,
                         spotColor = if (enabled) LiveRed else DeepRed
@@ -845,10 +860,11 @@ fun LiquidCircularPlayButton(
                     )
                     .liquidGlassClickable(
                         enabled = enabled,
-                        interactionSource = interactionSource,
+                        interactionSource = visualState.interactionSource,
                         indication = ripple(bounded = true, color = LiveRed),
                         role = Role.Button,
-                        tapHapticType = null, // CALCULATION_SUCCESS haptic is emitted once by ViewModel on click
+                        tapHapticType = null, // CALCULATION_SUCCESS visual telemetry emitted once by ViewModel on click
+                        visualState = visualState,
                         onClick = onClick
                     )
                     .drawBehind {
@@ -860,8 +876,8 @@ fun LiquidCircularPlayButton(
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        LiveRed.copy(alpha = 0.25f + 0.18f * touchGlow),
-                                        Crimson.copy(alpha = 0.14f),
+                                        LiveRed.copy(alpha = 0.25f + 0.24f * touchGlow),
+                                        Crimson.copy(alpha = 0.14f + 0.08f * touchGlow),
                                         Color.Transparent
                                     ),
                                     center = c,
@@ -875,12 +891,12 @@ fun LiquidCircularPlayButton(
                         drawCircle(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = if (enabled) 0.28f else 0.10f),
+                                    HighlightWhite.copy(alpha = if (enabled) 0.26f + 0.14f * touchGlow else 0.10f),
                                     HighlightWhite.copy(alpha = 0.05f),
                                     Color.Transparent
                                 ),
                                 startY = 0f,
-                                endY = (size.height * 0.56f).coerceAtLeast(1f)
+                                endY = (size.height * (0.56f - 0.08f * touchGlow)).coerceAtLeast(1f)
                             ),
                             radius = r * 0.94f,
                             center = c
@@ -889,8 +905,8 @@ fun LiquidCircularPlayButton(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = if (enabled) 0.36f + 0.34f * touchGlow else 0.12f),
-                                    LiveRed.copy(alpha = if (enabled) 0.16f * touchGlow else 0f),
+                                    HighlightWhite.copy(alpha = if (enabled) 0.36f + 0.38f * touchGlow else 0.12f),
+                                    LiveRed.copy(alpha = if (enabled) 0.20f * touchGlow else 0f),
                                     Color.Transparent
                                 ),
                                 center = activeSpecular,
@@ -904,7 +920,7 @@ fun LiquidCircularPlayButton(
                             brush = Brush.radialGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    AmoledBlack.copy(alpha = 0.65f)
+                                    AmoledBlack.copy(alpha = 0.65f + 0.12f * touchGlow)
                                 ),
                                 center = Offset(c.x, c.y - r * 0.08f),
                                 radius = r
@@ -914,16 +930,16 @@ fun LiquidCircularPlayButton(
                             style = Stroke(width = 3.dp.toPx())
                         )
 
-                        rotate(degrees = rimAngle, pivot = c) {
+                        rotate(degrees = rimAngle + 28f * touchGlow, pivot = c) {
                             drawCircle(
                                 brush = Brush.sweepGradient(
                                     colors = if (enabled) {
                                         listOf(
-                                            HighlightWhite.copy(alpha = 0.85f),
+                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow),
                                             LiveRed.copy(alpha = 0.82f),
                                             DeepRed.copy(alpha = 0.35f),
-                                            ChromaticCyanEdge.copy(alpha = 0.35f),
-                                            HighlightWhite.copy(alpha = 0.85f)
+                                            ChromaticCyanEdge.copy(alpha = 0.35f + 0.20f * touchGlow),
+                                            HighlightWhite.copy(alpha = 0.85f + 0.15f * touchGlow)
                                         )
                                     } else {
                                         listOf(
@@ -936,13 +952,34 @@ fun LiquidCircularPlayButton(
                                 ),
                                 radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
                                 center = c,
-                                style = Stroke(width = 1.4.dp.toPx())
+                                style = Stroke(width = (1.4f + 0.4f * touchGlow).dp.toPx())
                             )
                         }
 
-                        // Sculpted Luminous Red Play Triangle Icon
-                        val iconRadius = r * 0.40f
-                        val shiftX = iconRadius * 0.14f
+                        // One-shot glass wave inside orb on long-press recognition
+                        val lp = visualState.longPressPulse
+                        if (lp > 0.01f && lp < 0.99f) {
+                            val innerAlpha = (1f - lp) * 0.55f
+                            val waveRadius = (r * (0.2f + 0.8f * lp)).coerceAtLeast(1f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        HighlightWhite.copy(alpha = innerAlpha * 0.6f),
+                                        LiveRed.copy(alpha = innerAlpha * 0.4f),
+                                        Color.Transparent
+                                    ),
+                                    center = c,
+                                    radius = waveRadius
+                                ),
+                                radius = waveRadius,
+                                center = c
+                            )
+                        }
+
+                        // Sculpted Luminous Red Play Triangle Icon responding with iconScale & subtle horizontal thrust
+                        val iconRadius = r * 0.40f * visualState.iconScale
+                        val pressNudge = 1.6.dp.toPx() * (touchGlow + lp * 0.6f)
+                        val shiftX = iconRadius * 0.14f + pressNudge
                         val p1 = Offset(c.x - iconRadius * 0.58f + shiftX, c.y - iconRadius * 0.74f)
                         val p2 = Offset(c.x + iconRadius * 0.92f + shiftX, c.y)
                         val p3 = Offset(c.x - iconRadius * 0.58f + shiftX, c.y + iconRadius * 0.74f)
@@ -957,9 +994,9 @@ fun LiquidCircularPlayButton(
                         if (enabled) {
                             drawPath(
                                 path = playPath,
-                                color = LiveRed.copy(alpha = 0.40f + 0.22f * touchGlow),
+                                color = LiveRed.copy(alpha = 0.40f + 0.28f * touchGlow),
                                 style = Stroke(
-                                    width = 4.5.dp.toPx(),
+                                    width = (4.5f + 1.5f * touchGlow).dp.toPx(),
                                     join = StrokeJoin.Round
                                 )
                             )
@@ -988,7 +1025,7 @@ fun LiquidCircularPlayButton(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
                                     HighlightWhite.copy(alpha = if (enabled) 0.92f else 0.25f),
-                                    LiveRed.copy(alpha = if (enabled) 0.55f else 0.10f)
+                                    LiveRed.copy(alpha = if (enabled) 0.55f + 0.25f * touchGlow else 0.10f)
                                 )
                             ),
                             style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)

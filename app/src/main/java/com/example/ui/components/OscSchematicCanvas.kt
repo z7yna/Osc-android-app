@@ -30,16 +30,39 @@ fun OscSchematicCanvas(
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalPopupMetrics.current
-    val infiniteTransition = rememberInfiniteTransition(label = "OpticalRadar")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "TargetPulseAlpha"
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val pulseAlpha = if (reducedMotion) {
+        0.85f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "OpticalRadar")
+        infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "TargetPulseAlpha"
+        ).value
+    }
+
+    val dx = target.x - origin.x
+    val dz = target.z - origin.z
+    val distance = sqrt(dx * dx + dz * dz)
+    val rawUnitX = if (distance > 0.0001) (dx / distance).toFloat() else 0f
+    val rawUnitZ = if (distance > 0.0001) (dz / distance).toFloat() else 0f
+    val rawReach = if (distance > 0.0001) 0.78f else 0f
+    val rawAzimuth = result.azimuthDegrees.toFloat()
+
+    val vectorSpec: FiniteAnimationSpec<Float> = if (reducedMotion) {
+        tween(90)
+    } else {
+        spring(dampingRatio = 0.80f, stiffness = 320f)
+    }
+    val animUnitX by animateFloatAsState(rawUnitX, vectorSpec, label = "RadarUnitX")
+    val animUnitZ by animateFloatAsState(rawUnitZ, vectorSpec, label = "RadarUnitZ")
+    val animReach by animateFloatAsState(rawReach, vectorSpec, label = "RadarReach")
+    val animAzimuth by animateFloatAsState(rawAzimuth, vectorSpec, label = "RadarAzimuth")
 
     // Subtle radar acoustic ping synced strictly when target bearing meaningfully shifts
     var lastPingedAzimuth by remember { mutableStateOf<Double?>(null) }
@@ -161,25 +184,13 @@ fun OscSchematicCanvas(
                     strokeWidth = 0.8.dp.toPx()
                 )
 
-                // 6. Vector to Target
-                val dx = target.x - origin.x
-                val dz = target.z - origin.z
-                val distance = sqrt(dx * dx + dz * dz)
+                // 6. Animated Vector to Target
+                val targetOffset = Offset(
+                    center.x + animUnitX * radius * animReach,
+                    center.y + animUnitZ * radius * animReach
+                )
 
-                val targetDistFraction = 0.78f
-                val targetOffset = if (distance > 0.0001) {
-                    val unitX = (dx / distance).toFloat()
-                    val unitZ = (dz / distance).toFloat()
-                    Offset(
-                        center.x + unitX * radius * targetDistFraction,
-                        center.y + unitZ * radius * targetDistFraction
-                    )
-                } else {
-                    center
-                }
-
-                // 7. Azimuth Sector Wedge
-                val azimuthDeg = result.azimuthDegrees.toFloat()
+                // 7. Animated Azimuth Sector Wedge
                 drawArc(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -191,7 +202,7 @@ fun OscSchematicCanvas(
                         radius = radius
                     ),
                     startAngle = -90f,
-                    sweepAngle = azimuthDeg,
+                    sweepAngle = animAzimuth,
                     useCenter = true,
                     topLeft = Offset(center.x - radius, center.y - radius),
                     size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)

@@ -1,29 +1,46 @@
 package com.example.ui.haptics
 
 import android.content.Context
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
-import android.view.HapticFeedbackConstants
-import android.view.View
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.HighlightWhite
+import com.example.ui.theme.LiveRed
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 enum class HapticEventType {
     TAP,
@@ -34,34 +51,18 @@ enum class HapticEventType {
 }
 
 /**
- * Centralized tactile feedback controller for the Liquid Glass UI.
+ * Pure VISUAL haptic feedback controller for Liquid Glass physicality.
  *
- * - Respects Android system Settings.System.HAPTIC_FEEDBACK_ENABLED and app-level toggle.
- * - Deduplicates rapid accidental nested dispatches within a short gesture window.
- * - Distinguishes crisp short taps, selections, single-shot long-press pulses, and calculation confirmations.
+ * Strictly zero physical phone vibration: does NOT access Vibrator, VibrationEffect,
+ * or View.performHapticFeedback. Respects system reduced-motion accessibility settings
+ * and provides observable event telemetry for testing.
  */
 class HapticFeedbackManager(
     private val context: Context,
-    private val view: View? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
-    private val vibrator: Vibrator? = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            manager?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    var userHapticsEnabled: Boolean = true
-
     private var lastTriggerMs: Long = 0L
 
-    // Observable telemetry for automated verification in JVM/Robolectric tests
     var tapCount: Int = 0
         private set
     var selectionCount: Int = 0
@@ -88,20 +89,23 @@ class HapticFeedbackManager(
         lastTriggerMs = 0L
     }
 
-    fun isSystemHapticEnabled(): Boolean {
+    /**
+     * Checks Android accessibility / developer animator scale to honor reduced motion preferences.
+     */
+    fun isReducedMotionEnabled(): Boolean {
         return try {
-            Settings.System.getInt(
+            val scale = Settings.Global.getFloat(
                 context.contentResolver,
-                Settings.System.HAPTIC_FEEDBACK_ENABLED,
-                1
-            ) != 0
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1.0f
+            )
+            scale == 0f
         } catch (_: Exception) {
-            true
+            false
         }
     }
 
     private fun canFire(minIntervalMs: Long = DEFAULT_DEDUPE_MS): Boolean {
-        if (!userHapticsEnabled || !isSystemHapticEnabled()) return false
         val now = clockMs()
         if (lastTriggerMs != 0L && (now - lastTriggerMs) < minIntervalMs) {
             return false
@@ -122,216 +126,276 @@ class HapticFeedbackManager(
         }
     }
 
-    /**
-     * Subtle, short tactile tap for normal press interactions.
-     */
     fun performTap() {
         if (!canFire()) return
         recordEvent(HapticEventType.TAP)
-
-        val handledByView = view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) == true
-        if (vibrator?.hasVibrator() == true) {
-            try {
-                when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-                        return
-                    }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amp = if (vibrator.hasAmplitudeControl()) 110 else VibrationEffect.DEFAULT_AMPLITUDE
-                        vibrator.vibrate(VibrationEffect.createOneShot(8, amp))
-                        return
-                    }
-                    else -> {
-                        @Suppress("DEPRECATION")
-                        vibrator.vibrate(8)
-                        return
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback already attempted via View
-            }
-        }
-        if (!handledByView) {
-            view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        }
     }
 
-    /**
-     * Crisp single tactile snap for mode tabs, selections, passcode selection, and history recall.
-     */
     fun performSelection() {
         if (!canFire()) return
         recordEvent(HapticEventType.SELECTION)
-
-        val handledByView = view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) == true
-        if (vibrator?.hasVibrator() == true) {
-            try {
-                when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-                        return
-                    }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amp = if (vibrator.hasAmplitudeControl()) 145 else VibrationEffect.DEFAULT_AMPLITUDE
-                        vibrator.vibrate(VibrationEffect.createOneShot(11, amp))
-                        return
-                    }
-                    else -> {
-                        @Suppress("DEPRECATION")
-                        vibrator.vibrate(11)
-                        return
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback already attempted via View
-            }
-        }
-        if (!handledByView) {
-            view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        }
     }
 
-    /**
-     * Single subtle feedback triggered once when long-press is recognized.
-     * Never repeats while holding and resets cleanly on pointer release.
-     */
     fun performLongPress() {
         if (!canFire(minIntervalMs = LONG_PRESS_DEDUPE_MS)) return
         recordEvent(HapticEventType.LONG_PRESS)
-
-        val handledByView = view?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) == true
-        if (vibrator?.hasVibrator() == true) {
-            try {
-                when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
-                        return
-                    }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amp = if (vibrator.hasAmplitudeControl()) 165 else VibrationEffect.DEFAULT_AMPLITUDE
-                        vibrator.vibrate(VibrationEffect.createOneShot(16, amp))
-                        return
-                    }
-                    else -> {
-                        @Suppress("DEPRECATION")
-                        vibrator.vibrate(16)
-                        return
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback already attempted via View
-            }
-        }
-        if (!handledByView) {
-            view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        }
     }
 
-    /**
-     * Subtle micro-tick for optical keypad keys.
-     */
     fun performKeyTap() {
         if (!canFire(minIntervalMs = 15L)) return
         recordEvent(HapticEventType.KEY_TAP)
-
-        if (vibrator?.hasVibrator() == true) {
-            try {
-                when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-                        return
-                    }
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amp = if (vibrator.hasAmplitudeControl()) 95 else VibrationEffect.DEFAULT_AMPLITUDE
-                        vibrator.vibrate(VibrationEffect.createOneShot(6, amp))
-                        return
-                    }
-                    else -> {
-                        @Suppress("DEPRECATION")
-                        vibrator.vibrate(6)
-                        return
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback below
-            }
-        }
-        view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
-    /**
-     * Two-stage optical resonance pulse for successful firing solution calculations.
-     */
     fun performCalculationSuccess() {
         if (!canFire()) return
         recordEvent(HapticEventType.CALCULATION_SUCCESS)
-
-        val handledByView = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view?.performHapticFeedback(HapticFeedbackConstants.CONFIRM) == true
-        } else {
-            false
-        }
-
-        if (vibrator?.hasVibrator() == true) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val timings = longArrayOf(0, 14, 38, 22)
-                    val effect = if (vibrator.hasAmplitudeControl()) {
-                        VibrationEffect.createWaveform(timings, intArrayOf(0, 145, 0, 235), -1)
-                    } else {
-                        VibrationEffect.createWaveform(timings, -1)
-                    }
-                    vibrator.vibrate(effect)
-                    return
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator.vibrate(longArrayOf(0, 14, 38, 22), -1)
-                    return
-                }
-            } catch (_: Exception) {
-                // Fallback to view haptics below
-            }
-        }
-
-        if (!handledByView) {
-            view?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        }
     }
 
-    /**
-     * Backward-compatible alias mapped to single selection feedback.
-     */
     fun performHistorySelection() {
         performSelection()
     }
 
     companion object {
-        private const val DEFAULT_DEDUPE_MS = 28L
+        private const val DEFAULT_DEDUPE_MS = 24L
         private const val LONG_PRESS_DEDUPE_MS = 120L
     }
 }
 
 val LocalHapticManager = compositionLocalOf<HapticFeedbackManager?> { null }
+val LocalVisualHapticState = compositionLocalOf<VisualHapticState?> { null }
 
 @Composable
 fun rememberHapticFeedbackManager(): HapticFeedbackManager {
     val provided = LocalHapticManager.current
     if (provided != null) return provided
     val context = LocalContext.current
-    val view = LocalView.current
-    return remember(context, view) {
-        HapticFeedbackManager(context = context, view = view)
+    return remember(context) {
+        HapticFeedbackManager(context = context)
     }
 }
 
 /**
- * Unified clickable + long-press modifier for Liquid Glass interactive controls:
- * - Touch-down triggers visual compression only (via interactionSource).
- * - Short tap triggers a single [tapHapticType] haptic on release + [onClick].
- * - Long-press triggers exactly ONE [HapticEventType.LONG_PRESS] when recognized,
- *   never repeats while holding, and resets when the finger lifts.
- * - Cancelled gestures (drag/scroll away) trigger ZERO haptic feedback.
+ * Physical visual-haptic animation state for an interactive Liquid Glass surface & its icon.
+ */
+@Stable
+class VisualHapticState(
+    val interactionSource: MutableInteractionSource,
+    private val scope: CoroutineScope,
+    private val pressedScale: Float,
+    private val pressedIconScale: Float,
+    val reducedMotion: Boolean
+) {
+    private val scaleAnim = Animatable(1f)
+    private val iconScaleAnim = Animatable(1f)
+    private val pulseAnim = Animatable(0f)
+
+    var isPressedState by mutableStateOf(false)
+        internal set
+    var longPressPulseTrigger by mutableIntStateOf(0)
+        private set
+
+    private var scaleJob: Job? = null
+    private var iconJob: Job? = null
+    private var pulseJob: Job? = null
+
+    val containerScale: Float get() = scaleAnim.value
+    val iconScale: Float get() = iconScaleAnim.value
+    val longPressPulse: Float get() = pulseAnim.value
+
+    internal fun onPressChanged(pressed: Boolean) {
+        isPressedState = pressed
+        scaleJob?.cancel()
+        iconJob?.cancel()
+
+        if (reducedMotion) {
+            scaleJob = scope.launch { scaleAnim.snapTo(1f) }
+            iconJob = scope.launch { iconScaleAnim.snapTo(1f) }
+            return
+        }
+
+        if (pressed) {
+            scaleJob = scope.launch {
+                scaleAnim.animateTo(
+                    targetValue = pressedScale,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    )
+                )
+            }
+            iconJob = scope.launch {
+                iconScaleAnim.animateTo(
+                    targetValue = pressedIconScale,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    )
+                )
+            }
+        } else {
+            // Subtle physical rebound on release without cartoon overshoot
+            scaleJob = scope.launch {
+                scaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.56f,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+            iconJob = scope.launch {
+                iconScaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.50f,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Triggers ONE crisp visual glass pulse + brief expand-and-settle when long-press is recognized.
+     */
+    fun triggerVisualPulse() {
+        longPressPulseTrigger++
+        if (reducedMotion) return
+
+        pulseJob?.cancel()
+        pulseJob = scope.launch {
+            pulseAnim.snapTo(0f)
+            pulseAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+            )
+            pulseAnim.snapTo(0f)
+        }
+
+        // Brief tactile optical expand on icon + surface during long press recognition
+        iconJob?.cancel()
+        iconJob = scope.launch {
+            iconScaleAnim.animateTo(
+                targetValue = 1.14f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            iconScaleAnim.animateTo(
+                targetValue = if (isPressedState) pressedIconScale else 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.56f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    fun resetPulseState() {
+        pulseJob?.cancel()
+        scope.launch {
+            pulseAnim.snapTo(0f)
+        }
+    }
+}
+
+@Composable
+fun rememberVisualHapticState(
+    pressedScale: Float = 0.955f,
+    pressedIconScale: Float = 0.88f,
+    enabled: Boolean = true
+): VisualHapticState {
+    val manager = rememberHapticFeedbackManager()
+    val interactionSource = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    val reducedMotion = remember(manager) { manager.isReducedMotionEnabled() }
+
+    val state = remember(interactionSource, scope, pressedScale, pressedIconScale, reducedMotion) {
+        VisualHapticState(
+            interactionSource = interactionSource,
+            scope = scope,
+            pressedScale = pressedScale,
+            pressedIconScale = pressedIconScale,
+            reducedMotion = reducedMotion
+        )
+    }
+
+    val isPressed by interactionSource.collectIsPressedAsState()
+    LaunchedEffect(isPressed, enabled) {
+        state.onPressChanged(isPressed && enabled)
+        if (!isPressed) {
+            // Ensure interaction state resets cleanly when finger lifts or cancels
+            if (state.longPressPulse >= 1f) {
+                state.resetPulseState()
+            }
+        }
+    }
+
+    return state
+}
+
+@Composable
+fun VisualHapticState.animatedHighlightFactor(enabled: Boolean = true): Float {
+    val factor by animateFloatAsState(
+        targetValue = if (isPressedState && enabled) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(90)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        },
+        label = "VisualHapticHighlight"
+    )
+    return factor
+}
+
+/**
+ * Draws a subtle one-shot Liquid Glass pulse ring + inner highlight bloom when [VisualHapticState.longPressPulse] is active.
+ */
+fun Modifier.liquidGlassPulseOverlay(
+    visualState: VisualHapticState,
+    cornerRadius: Dp = 18.dp,
+    pulseColor: Color = LiveRed
+): Modifier = this.drawWithContent {
+    drawContent()
+    val p = visualState.longPressPulse
+    if (p > 0.01f && p < 0.99f && size.width > 2f && size.height > 2f) {
+        val alpha = (1f - p) * 0.55f
+        val rPx = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val rippleRadius = (size.maxDimension * (0.25f + 0.55f * p)).coerceAtLeast(1f)
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    HighlightWhite.copy(alpha = alpha * 0.35f),
+                    pulseColor.copy(alpha = alpha * 0.45f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = rippleRadius
+            ),
+            cornerRadius = CornerRadius(rPx, rPx)
+        )
+
+        drawRoundRect(
+            color = HighlightWhite.copy(alpha = alpha * 0.85f),
+            cornerRadius = CornerRadius(rPx, rPx),
+            style = Stroke(width = (1.8f * (1f - p * 0.5f)).dp.toPx())
+        )
+    }
+}
+
+/**
+ * Unified clickable + single long-press gesture modifier for Liquid Glass controls (visual feedback only).
+ *
+ * - Touch-down drives [VisualHapticState] spring scale + highlight shift via [interactionSource].
+ * - Short tap fires [onClick] and records visual event telemetry once.
+ * - Long-press fires ONE [VisualHapticState.triggerVisualPulse] + optional [onLongClick] when recognized,
+ *   never repeating while held, and resets on release or cancellation.
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.liquidGlassClickable(
@@ -340,13 +404,21 @@ fun Modifier.liquidGlassClickable(
     indication: Indication?,
     role: Role? = Role.Button,
     tapHapticType: HapticEventType? = HapticEventType.TAP,
+    visualState: VisualHapticState? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val hapticManager = rememberHapticFeedbackManager()
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val isPressed by interactionSource.collectIsPressedAsState()
     var longPressFiredInGesture by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isPressed) {
+        if (!isPressed) {
+            longPressFiredInGesture = false
+        }
+    }
 
     this.combinedClickable(
         enabled = enabled,
@@ -357,6 +429,7 @@ fun Modifier.liquidGlassClickable(
             if (!longPressFiredInGesture) {
                 longPressFiredInGesture = true
                 hapticManager.performLongPress()
+                visualState?.triggerVisualPulse()
                 currentOnLongClick?.invoke()
             }
         },

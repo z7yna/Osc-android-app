@@ -1,17 +1,23 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.provider.Settings
-import android.view.View
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,12 +40,14 @@ import com.example.ui.components.GlassActionButton
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.HapticFeedbackManager
 import com.example.ui.haptics.LocalHapticManager
+import com.example.ui.haptics.LocalVisualHapticState
+import com.example.ui.haptics.VisualHapticState
 import com.example.ui.screens.ResultsScreen
 import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.HighlightWhite
 import com.example.ui.theme.LocalPopupMetrics
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PopupLayoutMetrics
-import androidx.compose.foundation.background
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,6 +60,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ExampleRobolectricTest {
@@ -68,7 +77,7 @@ class ExampleRobolectricTest {
         app.getSharedPreferences("osc_ms_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("osc_sf_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         app.getSharedPreferences("osc_selector_prefs", Context.MODE_PRIVATE).edit().clear().commit()
-        Settings.System.putInt(app.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
     }
 
     @Test
@@ -218,12 +227,17 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `haptic manager respects system toggle deduplicates repeats and fires once on tap and long press`() {
-        var nowMs = 1000L
-        val view = View(app)
-        val manager = HapticFeedbackManager(app, view) { nowMs }
+    fun `visual haptics uses zero phone vibration and animates compression rebound pulse and reduced motion`() {
+        // Verify VIBRATE permission is completely removed from AndroidManifest
+        val pkgInfo = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+        val requestedPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertFalse("Manifest must not request VIBRATE permission", requestedPerms.contains(Manifest.permission.VIBRATE))
 
-        // Normal tap: 1 pulse, duplicate within dedupe window suppressed
+        var nowMs = 1000L
+        val manager = HapticFeedbackManager(app) { nowMs }
+        assertFalse(manager.isReducedMotionEnabled())
+
+        // Normal tap: 1 visual event, duplicate within dedupe window suppressed
         manager.performTap()
         manager.performTap()
         assertEquals(1, manager.tapCount)
@@ -236,53 +250,95 @@ class ExampleRobolectricTest {
         // Long press: fires once, repeated call while holding suppressed
         nowMs += 200L
         manager.performLongPress()
-        nowMs += 50L // still holding within long press dedupe window
+        nowMs += 50L
         manager.performLongPress()
         assertEquals(1, manager.longPressCount)
 
-        // System setting disabled -> 0 further dispatches
-        val beforeDisabled = manager.totalDispatchedCount
-        Settings.System.putInt(app.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0)
-        nowMs += 500L
-        manager.performTap()
-        manager.performLongPress()
-        manager.performSelection()
-        assertEquals(beforeDisabled, manager.totalDispatchedCount)
+        // System reduced-motion scale check
+        Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        assertTrue(manager.isReducedMotionEnabled())
+        Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
 
-        // Compose UI test: tap triggers 1 TAP, long-press triggers 1 LONG_PRESS, drag-cancel triggers 0
-        Settings.System.putInt(app.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        // Compose UI test: touch-down compression, release spring rebound, single long-press pulse, drag-cancel = 0
         var simClock = 5000L
-        val uiManager = HapticFeedbackManager(app, view) { simClock }
+        val uiManager = HapticFeedbackManager(app) { simClock }
         var clickCount = 0
+        var capturedVisualState: VisualHapticState? = null
 
+        composeRule.mainClock.autoAdvance = true
         composeRule.setContent {
             CompositionLocalProvider(LocalHapticManager provides uiManager) {
                 MyApplicationTheme {
                     GlassActionButton(
                         text = "TEST BTN",
                         onClick = { clickCount++ },
-                        modifier = Modifier.testTag("test_haptic_btn")
+                        modifier = Modifier.testTag("test_haptic_btn"),
+                        leadingIcon = {
+                            capturedVisualState = LocalVisualHapticState.current
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = HighlightWhite,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     )
                 }
             }
         }
 
-        // Single tap
-        composeRule.onNodeWithTag("test_haptic_btn").performClick()
+        val state = capturedVisualState
+        assertNotNull(state)
+        assertEquals(1f, state!!.containerScale, 0.001f)
+        assertEquals(1f, state.iconScale, 0.001f)
+
+        // Touch down & hold briefly (under long-press timeout) -> container and icon compress visually
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
+            down(center)
+        }
+        composeRule.mainClock.advanceTimeBy(80L)
+        assertTrue("Button should report pressed visual state on touch-down", state.isPressedState)
+        assertTrue("Container should compress smoothly on touch-down", state.containerScale < 0.99f)
+        assertTrue("Icon should compress smoothly on touch-down", state.iconScale < 0.99f)
+
+        // Release -> click triggers once, scales rebound back to 1.0f
+        composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
+            up()
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
         assertEquals(1, clickCount)
         assertEquals(1, uiManager.tapCount)
         assertEquals(0, uiManager.longPressCount)
+        assertFalse(state.isPressedState)
+        assertEquals(1f, state.containerScale, 0.01f)
+        assertEquals(1f, state.iconScale, 0.01f)
 
-        // Long press -> 1 LONG_PRESS, does NOT trigger onClick
+        // Long press -> ONE visual pulse + 1 LONG_PRESS telemetry, does NOT trigger onClick
         simClock += 1000L
         composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
             longClick()
         }
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
         assertEquals(1, clickCount)
         assertEquals(1, uiManager.longPressCount)
+        assertEquals(1, state.longPressPulseTrigger)
         assertEquals(HapticEventType.LONG_PRESS, uiManager.lastEvent)
+        assertFalse(state.isPressedState)
 
-        // Cancelled gesture (move far outside bounds before lifting) -> 0 additional haptics
+        // Second distinct long press also works (gesture guard resets cleanly on release)
+        simClock += 1000L
+        composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
+            longClick()
+        }
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        assertEquals(2, uiManager.longPressCount)
+        assertEquals(2, state.longPressPulseTrigger)
+
+        // Cancelled gesture (move far outside bounds before lifting) -> 0 additional events & clean reset
         simClock += 1000L
         val totalBeforeCancel = uiManager.totalDispatchedCount
         composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
@@ -290,7 +346,10 @@ class ExampleRobolectricTest {
             moveBy(androidx.compose.ui.geometry.Offset(0f, 600f))
             cancel()
         }
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
         assertEquals(totalBeforeCancel, uiManager.totalDispatchedCount)
+        assertFalse(state.isPressedState)
     }
 
     @Test
@@ -299,9 +358,8 @@ class ExampleRobolectricTest {
 
         composeRule.setContent {
             val metrics = PopupLayoutMetrics(maxWidth = 270.dp, maxHeight = 360.dp)
-            val view = androidx.compose.ui.platform.LocalView.current
             val context = LocalContext.current
-            val haptic = HapticFeedbackManager(context, view)
+            val haptic = HapticFeedbackManager(context)
             CompositionLocalProvider(
                 LocalPopupMetrics provides metrics,
                 LocalHapticManager provides haptic
@@ -352,5 +410,289 @@ class ExampleRobolectricTest {
         assertEquals(ScreenMode.HISTORY, vm.uiState.value.screenMode)
         composeRule.onNodeWithTag("history_view").assertIsDisplayed()
         composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+    }
+
+    @Test
+    fun `smooth mode transitions keypad drawer handoff and history empty crossfade work without overlap`() {
+        val vm = FireControlViewModel(app)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        // Default MK6 shows Nuke/Stab + Payload + Magazine
+        composeRule.onNodeWithTag("magazine_well").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("fire_mode_stab").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("payload_well").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("STAB DEPTH").assertIsDisplayed()
+
+        // Switch to SFC -> crossfades to PAYLOAD SIZE (BLOCKS) and hides magazine & passcode
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sfc_size_256").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("magazine_well").assertDoesNotExist()
+        composeRule.onNodeWithTag("passcode_well").assertDoesNotExist()
+
+        // Switch to MS -> crossfades back to NUKE/STAB + passcode without magazine
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_well").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("magazine_well").assertDoesNotExist()
+
+        // Switch back to MK6 -> restores isolated STAB mode and magazine well
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("magazine_well").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("STAB DEPTH").assertIsDisplayed()
+
+        // Coordinated Keypad <-> Passcode Drawer handoff (never overlapping)
+        composeRule.onNodeWithTag("origin_x_well").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("keypad_done").assertIsDisplayed()
+        composeRule.onNodeWithTag("passcode_drawer").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("passcode_well").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("keypad_done").assertDoesNotExist()
+
+        // Selecting passcode dismisses drawer cleanly
+        composeRule.onNodeWithTag("close_passcode_drawer").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_drawer").assertDoesNotExist()
+
+        // Calculate -> Results -> Back -> History -> Clear -> Empty State Crossfade
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
+        composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("back_to_inputs_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
+
+        composeRule.onNodeWithTag("history_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("history_clear_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NO FIRING SOLUTIONS STORED").assertIsDisplayed()
+    }
+
+    @Test
+    fun `reduced motion scale disables decorative loops and navigates cleanly`() {
+        Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        val vm = FireControlViewModel(app)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        composeRule.onNodeWithTag("calculate_play_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
+        composeRule.onNodeWithTag("back_to_inputs_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("back_to_inputs_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
+    }
+
+    @Test
+    fun `global shared element transitions across INPUT RESULTS HISTORY MK6 MS SF and anchored drawer`() {
+        val vm = FireControlViewModel(app)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        // 1. INPUT -> RESULTS via Play orb
+        composeRule.onNodeWithTag("calculate_play_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
+        composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("back_to_inputs_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("results_history_button").assertIsDisplayed()
+
+        // 2. Direct RESULTS -> HISTORY via shared top-bar History button
+        composeRule.onNodeWithTag("results_history_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.HISTORY, vm.uiState.value.screenMode)
+        composeRule.onNodeWithTag("history_view").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_clear_button").assertIsDisplayed()
+
+        // 3. HISTORY -> INPUT via shared INPUTS back pill
+        composeRule.onNodeWithTag("history_back_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
+        composeRule.onNodeWithText("CANNON ORIGIN").assertIsDisplayed()
+
+        // 4. Mode switches MK6 -> MS -> SFC -> MK6 animate cleanly & preserve isolated values
+        vm.selectField(ActiveField.TARGET_X)
+        vm.onClear()
+        vm.onDigitPress("1400")
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(CannonOriginVariant.OSC_MS, vm.uiState.value.cannonVariant)
+        assertEquals("1024", vm.uiState.value.targetXStr)
+
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(CannonOriginVariant.OSC_SFC, vm.uiState.value.cannonVariant)
+        composeRule.onNodeWithTag("sfc_size_256").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("1400", vm.uiState.value.targetXStr)
+
+        // 5. Open & close anchored Password Drawer (plus mid-flight interruption)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("passcode_well").performScrollTo().performClick()
+        composeRule.mainClock.advanceTimeBy(64L)
+        composeRule.onNodeWithTag("passcode_drawer").assertIsDisplayed()
+        // Dismiss mid-flight and reopen cleanly
+        vm.dismissPasscodeDrawer()
+        composeRule.mainClock.advanceTimeBy(48L)
+        vm.openPasscodeDrawer()
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_passcode_drawer").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_drawer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `rapid repeated back and forth navigation leaves single settled screen without exceptions`() {
+        val vm = FireControlViewModel(app)
+
+        composeRule.setContent {
+            val metrics = PopupLayoutMetrics(maxWidth = 270.dp, maxHeight = 360.dp)
+            CompositionLocalProvider(LocalPopupMetrics provides metrics) {
+                MyApplicationTheme {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 270.dp, height = 360.dp)
+                            .background(AmoledBlack)
+                    ) {
+                        FireControlApp(viewModel = vm)
+                    }
+                }
+            }
+        }
+
+        // Advance clock manually mid-transition to stress interruptible SharedTransitionLayout + mode switches
+        composeRule.mainClock.autoAdvance = false
+        vm.calculateSolution()
+        composeRule.mainClock.advanceTimeBy(60L)
+        vm.openHistory()
+        composeRule.mainClock.advanceTimeBy(60L)
+        vm.returnToInputs()
+        composeRule.mainClock.advanceTimeBy(50L)
+        vm.setCannonVariant(CannonOriginVariant.OSC_MS)
+        composeRule.mainClock.advanceTimeBy(40L)
+        vm.setCannonVariant(CannonOriginVariant.OSC_SFC)
+        composeRule.mainClock.advanceTimeBy(40L)
+        vm.setCannonVariant(CannonOriginVariant.OSC_MK6)
+        composeRule.mainClock.advanceTimeBy(40L)
+        vm.calculateSolution()
+        composeRule.mainClock.advanceTimeBy(50L)
+        vm.openHistory()
+        composeRule.mainClock.advanceTimeBy(50L)
+        vm.returnToInputs()
+
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
+        assertEquals(CannonOriginVariant.OSC_MK6, vm.uiState.value.cannonVariant)
+        // Unique single settled Input screen (assertIsDisplayed fails if >1 node matches)
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("back_to_inputs_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("history_view").assertDoesNotExist()
+    }
+
+    @Test
+    fun `frame by frame full user journey renders without crash or layout freeze`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        assertNotNull(activity)
+        controller.pause().stop().destroy()
+
+        val vm = FireControlViewModel(app)
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        fun stepFrames(frames: Int = 35) {
+            for (i in 0 until frames) {
+                composeRule.mainClock.advanceTimeBy(16L)
+                composeRule.waitForIdle()
+            }
+        }
+
+        fun SemanticsNodeInteraction.assertHasNonZeroBounds(label: String): SemanticsNodeInteraction {
+            val bounds = fetchSemanticsNode(label).boundsInRoot
+            assertTrue("$label width must be > 0 (was ${bounds.width})", bounds.width > 0f)
+            assertTrue("$label height must be > 0 (was ${bounds.height})", bounds.height > 0f)
+            return this
+        }
+
+        composeRule.mainClock.autoAdvance = false
+        stepFrames(10)
+        composeRule.onNodeWithTag("origin_x_well").performScrollTo().assertIsDisplayed().assertHasNonZeroBounds("origin_x_well")
+
+        // Tap Origin X well -> keypad opens frame-by-frame
+        composeRule.onNodeWithTag("origin_x_well").performScrollTo().performClick()
+        stepFrames(30)
+        composeRule.onNodeWithTag("keypad_done").assertIsDisplayed().assertHasNonZeroBounds("keypad_done")
+        composeRule.onNodeWithTag("keypad_1").performClick()
+        composeRule.onNodeWithTag("keypad_6").performClick()
+        stepFrames(5)
+        composeRule.onNodeWithTag("keypad_done").performClick()
+        stepFrames(30)
+
+        // Tap passcode well -> drawer opens frame-by-frame -> close
+        composeRule.onNodeWithTag("passcode_well").performScrollTo().performClick()
+        stepFrames(30)
+        composeRule.onNodeWithTag("passcode_drawer").assertIsDisplayed().assertHasNonZeroBounds("passcode_drawer")
+        composeRule.onNodeWithTag("close_passcode_drawer").performClick()
+        stepFrames(30)
+
+        // Switch modes frame-by-frame: MK6 -> MS -> SFC -> MK6
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").performScrollTo().performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_ms")
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_sfc")
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").performScrollTo().performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").assertIsDisplayed().assertHasNonZeroBounds("variant_mk6")
+
+        // Calculate -> Results -> History -> Clear -> Inputs frame-by-frame
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().assertHasNonZeroBounds("calculate_play_button").performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed().assertHasNonZeroBounds("copy_solution_button")
+        composeRule.onNodeWithTag("results_history_button").performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed().assertHasNonZeroBounds("history_entry_0")
+        composeRule.onNodeWithTag("history_clear_button").performClick()
+        stepFrames(35)
+        composeRule.onNodeWithText("NO FIRING SOLUTIONS STORED").assertIsDisplayed().assertHasNonZeroBounds("empty_history")
+        composeRule.onNodeWithTag("history_back_button").performClick()
+        stepFrames(35)
+        composeRule.onNodeWithTag("calculate_play_button").assertIsDisplayed().assertHasNonZeroBounds("calculate_play_button_return")
     }
 }

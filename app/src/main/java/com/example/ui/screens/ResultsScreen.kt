@@ -6,19 +6,25 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
@@ -31,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -42,20 +49,25 @@ import com.example.domain.CannonOriginVariant
 import com.example.domain.FireMode
 import com.example.ui.FireControlUiState
 import com.example.ui.components.*
+import com.example.ui.haptics.LocalVisualHapticState
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun ResultsScreen(
     state: FireControlUiState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenHistory: () -> Unit = {},
+    scrollState: ScrollState = rememberScrollState(),
+    sharedScope: SharedTransitionScope? = null,
+    screenVisibilityScope: AnimatedVisibilityScope? = null,
     onScrollProgressChanged: (Float) -> Unit = {}
 ) {
     val metrics = LocalPopupMetrics.current
+    val reducedMotion = LocalReducedMotion.current
     val context = LocalContext.current
-    val scrollState = rememberScrollState()
 
     BackHandler {
         onBack()
@@ -121,12 +133,19 @@ fun ResultsScreen(
         onScrollProgressChanged(scrollProgress)
     }
 
-    // Staggered optical reveal state
-    var revealedStep by remember(result) { mutableIntStateOf(0) }
-    LaunchedEffect(result) {
-        for (step in 1..6) {
-            revealedStep = step
-            delay(45L)
+    // Hero & secondary shared cards stay opaque from frame 0; lower telemetry cascades smoothly
+    var revealedStep by remember(result, reducedMotion) {
+        mutableIntStateOf(if (reducedMotion) 6 else 2)
+    }
+    LaunchedEffect(result, reducedMotion) {
+        if (reducedMotion) {
+            revealedStep = 6
+        } else {
+            revealedStep = 2
+            for (step in 3..6) {
+                delay(38L)
+                revealedStep = step
+            }
         }
     }
 
@@ -197,80 +216,248 @@ fun ResultsScreen(
                 .padding(horizontal = metrics.horizontalPadding)
                 .padding(top = 12.dp, bottom = 44.dp)
         ) {
-            // Optical Glass Top Action Bar
+            // Optical Glass Top Action Bar (shared nav pill + shared history orb + morphing primary orb)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 6.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 5.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GlassActionButton(
-                    text = "INPUTS",
-                    onClick = onBack,
-                    isPrimaryRed = false,
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .testTag("back_to_inputs_button"),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Return to Inputs",
-                            tint = HighlightWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                Box(modifier = Modifier.weight(0.95f)) {
+                    GlassActionButton(
+                        text = "INPUTS",
+                        onClick = onBack,
+                        isPrimaryRed = false,
+                        modifier = Modifier
+                            .oscSharedBounds(
+                                key = OscSharedKeys.NAV_BACK_PILL,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = RoundedCornerShape(999.dp),
+                                zIndexInOverlay = 2f
+                            )
+                            .testTag("back_to_inputs_button"),
+                        leadingIcon = {
+                            val vh = LocalVisualHapticState.current
+                            val arrowNudge by animateFloatAsState(
+                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -3.0f else 0f,
+                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
+                                label = "ResultsBackArrowNudge"
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Return to Inputs",
+                                tint = HighlightWhite,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        translationX = arrowNudge.dp.toPx()
+                                    }
+                            )
+                        }
+                    )
+                }
+
+                HeaderHistoryButton(
+                    count = state.history.size,
+                    onClick = onOpenHistory,
+                    testTagName = "results_history_button",
+                    modifier = Modifier.oscSharedBounds(
+                        key = OscSharedKeys.HISTORY_ORB,
+                        sharedScope = sharedScope,
+                        visibilityScope = screenVisibilityScope,
+                        clipShape = CircleShape,
+                        zIndexInOverlay = 2.1f,
+                        useScaleToBounds = false
+                    )
                 )
 
-                GlassActionButton(
-                    text = if (metrics.isVeryNarrowWidth) "COPY" else "COPY SOLUTION",
-                    onClick = copySolutionToClipboard,
-                    isPrimaryRed = true,
-                    modifier = Modifier
-                        .weight(1.35f)
-                        .testTag("copy_solution_button"),
-                    leadingIcon = {
+                Box(modifier = Modifier.weight(1.25f)) {
+                    GlassActionButton(
+                        text = if (metrics.isVeryNarrowWidth) "COPY" else "COPY SOLUTION",
+                        onClick = copySolutionToClipboard,
+                        isPrimaryRed = true,
+                        modifier = Modifier
+                            .oscSharedBounds(
+                                key = OscSharedKeys.PRIMARY_ORB,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = RoundedCornerShape(999.dp),
+                                zIndexInOverlay = 2.1f
+                            )
+                            .testTag("copy_solution_button"),
+                        leadingIcon = {
+                            val vh = LocalVisualHapticState.current
+                            val copyLift by animateFloatAsState(
+                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -1.5f else 0f,
+                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
+                                label = "CopyIconLift"
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copy Solution",
+                                tint = HighlightWhite,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        translationY = copyLift.dp.toPx()
+                                    }
+                            )
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 8.dp else 12.dp))
+
+            // Compact Optical Solution Identity Bar bridging Input header emblem, title & mode capsule
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .oscSharedBounds(
+                                key = OscSharedKeys.BRAND_ORB,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = CircleShape,
+                                zIndexInOverlay = 2.2f,
+                                useScaleToBounds = true
+                            )
+                            .clip(CircleShape)
+                            .background(Color(0xE628040C))
+                            .border(0.9.dp, LiveRed, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Copy Solution",
+                            imageVector = Icons.Default.GpsFixed,
+                            contentDescription = null,
                             tint = HighlightWhite,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
-                )
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Column(
+                        modifier = Modifier.oscSharedBounds(
+                            key = OscSharedKeys.HEADER_TITLE,
+                            sharedScope = sharedScope,
+                            visibilityScope = screenVisibilityScope,
+                            zIndexInOverlay = 2f
+                        )
+                    ) {
+                        Text(
+                            text = "FIRING SOLUTION",
+                            style = OscTextStyles.SectionTitle,
+                            color = HighlightWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${"%,.1f".format(result.distance)}m · AZM ${"%.1f".format(result.azimuthDegrees)}°",
+                            style = OscTextStyles.MicroLabel,
+                            fontSize = 8.5.sp,
+                            color = LiveRed,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                val variantSummary = if (state.cannonVariant == CannonOriginVariant.OSC_SFC) {
+                    "${state.cannonVariant.displayName.uppercase()} · ${state.nukeSize}B"
+                } else {
+                    "${state.cannonVariant.displayName.uppercase()} · ${state.fireMode.id.uppercase()}"
+                }
+
+                Box(
+                    modifier = Modifier
+                        .oscSharedBounds(
+                            key = OscSharedKeys.MODE_CAPSULE,
+                            sharedScope = sharedScope,
+                            visibilityScope = screenVisibilityScope,
+                            clipShape = RoundedCornerShape(999.dp),
+                            zIndexInOverlay = 1.6f
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xE6520718), Color(0xEB27020A))
+                            )
+                        )
+                        .border(0.9.dp, LiveRed.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = variantSummary,
+                        style = OscTextStyles.MicroLabel,
+                        fontSize = if (metrics.isVeryNarrowWidth) 8.sp else 9.sp,
+                        color = HighlightWhite,
+                        maxLines = 1
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 1. Azimuth & Alignment Radar Schematic
-            StaggeredGlassBlock(visible = revealedStep >= 1) {
-                OscSchematicCanvas(
-                    origin = state.origin,
-                    target = state.target,
-                    result = result
+            // 1. Azimuth & Alignment Radar Schematic (Shared Hero Container from Input TargetCard)
+            OscSchematicCanvas(
+                origin = state.origin,
+                target = state.target,
+                result = result,
+                modifier = Modifier.oscSharedBounds(
+                    key = OscSharedKeys.HERO_CARD,
+                    sharedScope = sharedScope,
+                    visibilityScope = screenVisibilityScope,
+                    clipShape = RoundedCornerShape(24.dp),
+                    zIndexInOverlay = 1.2f
                 )
-            }
+            )
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 2. TNT Munitions Requirements (Payload + Accel)
-            StaggeredGlassBlock(visible = revealedStep >= 2) {
-                TntMunitionsCard(
-                    result = result,
-                    cannonVariant = state.cannonVariant
+            // 2. TNT Munitions Requirements (Shared Secondary Container from Input CannonOriginCard)
+            TntMunitionsCard(
+                result = result,
+                cannonVariant = state.cannonVariant,
+                modifier = Modifier.oscSharedBounds(
+                    key = OscSharedKeys.SECONDARY_CARD,
+                    sharedScope = sharedScope,
+                    visibilityScope = screenVisibilityScope,
+                    clipShape = RoundedCornerShape(22.dp),
+                    zIndexInOverlay = 1f
                 )
-            }
+            )
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 3. Mechanical Adjustments (Mk6 & MS)
-            if (state.cannonVariant != CannonOriginVariant.OSC_SFC) {
-                StaggeredGlassBlock(visible = revealedStep >= 3) {
-                    FiringParametersCard(result = result)
+            AnimatedVisibility(
+                visible = state.cannonVariant != CannonOriginVariant.OSC_SFC,
+                enter = OscMotion.sectionExpandEnter(reducedMotion),
+                exit = OscMotion.sectionExpandExit(reducedMotion)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    StaggeredGlassBlock(stepIndex = 3, revealedStep = revealedStep, reducedMotion = reducedMotion) {
+                        FiringParametersCard(result = result)
+                    }
+                    Spacer(modifier = Modifier.height(metrics.sectionSpacing))
                 }
-                Spacer(modifier = Modifier.height(metrics.sectionSpacing))
             }
 
             // 4. Punch Card LED Matrix / SFC Dual-Channel Terminal
-            StaggeredGlassBlock(visible = revealedStep >= 4) {
+            StaggeredGlassBlock(stepIndex = 4, revealedStep = revealedStep, reducedMotion = reducedMotion) {
                 LedMatrixDisplay(
                     binaryGrid = result.binaryGrid,
                     sfcTerminal = result.sfcTerminal,
@@ -282,14 +469,14 @@ fun ResultsScreen(
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 5. Flight Timing Breakdown
-            StaggeredGlassBlock(visible = revealedStep >= 5) {
+            StaggeredGlassBlock(stepIndex = 5, revealedStep = revealedStep, reducedMotion = reducedMotion) {
                 FlightTimingCard(result = result)
             }
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
             // 6. Telemetry & Nether Link + New Calculation Control
-            StaggeredGlassBlock(visible = revealedStep >= 6) {
+            StaggeredGlassBlock(stepIndex = 6, revealedStep = revealedStep, reducedMotion = reducedMotion) {
                 Column {
                     TelemetryCard(result = result)
 
@@ -301,11 +488,21 @@ fun ResultsScreen(
                         isPrimaryRed = true,
                         modifier = Modifier.testTag("new_calculation_button"),
                         leadingIcon = {
+                            val vh = LocalVisualHapticState.current
+                            val spinDeg by animateFloatAsState(
+                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) 42f else 0f,
+                                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
+                                label = "RefreshSpin"
+                            )
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = null,
                                 tint = HighlightWhite,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        rotationZ = spinDeg
+                                    }
                             )
                         }
                     )
@@ -317,19 +514,33 @@ fun ResultsScreen(
 
 @Composable
 private fun StaggeredGlassBlock(
-    visible: Boolean,
+    stepIndex: Int,
+    revealedStep: Int,
+    reducedMotion: Boolean,
     content: @Composable () -> Unit
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-            slideInVertically(
-                initialOffsetY = { it / 6 },
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
+    val isShown = reducedMotion || revealedStep >= stepIndex
+    val progress by animateFloatAsState(
+        targetValue = if (isShown) 1f else 0f,
+        animationSpec = if (reducedMotion) {
+            tween(90)
+        } else {
+            spring(dampingRatio = 0.84f, stiffness = 360f)
+        },
+        label = "ResultsStaggerReveal_$stepIndex"
+    )
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val p = progress.coerceIn(0f, 1f)
+            alpha = p
+            if (!reducedMotion) {
+                translationY = (1f - p) * 16.dp.toPx()
+                val s = 0.975f + 0.025f * p
+                scaleX = s
+                scaleY = s
+            }
+        }
     ) {
         content()
     }
@@ -339,12 +550,13 @@ private fun StaggeredGlassBlock(
 @Composable
 private fun TntMunitionsCard(
     result: CalculationResult,
-    cannonVariant: CannonOriginVariant
+    cannonVariant: CannonOriginVariant,
+    modifier: Modifier = Modifier
 ) {
     val metrics = LocalPopupMetrics.current
     val tnt = result.tntRequirements
     GlassCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         isHighlighted = true
     ) {
         FlowRow(

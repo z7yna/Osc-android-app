@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -7,12 +11,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,8 +35,13 @@ fun LedMatrixDisplay(
     isValid: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val isSfcDisplay = cannonVariant == CannonOriginVariant.OSC_SFC && sfcTerminal != null
+
     GlassCard(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .oscAnimateContentSize(reducedMotion),
         borderColor = if (isValid) Crimson else LiveRed
     ) {
         Row(
@@ -39,24 +51,37 @@ fun LedMatrixDisplay(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (cannonVariant == CannonOriginVariant.OSC_SFC) {
-                    "SFC DUAL-CHANNEL TERMINAL"
-                } else {
-                    "BINARY PUNCH-CARD MATRIX (5×13)"
-                },
-                style = OscTextStyles.SectionTitle,
-                color = HighlightWhite,
+            AnimatedContent(
+                targetState = cannonVariant == CannonOriginVariant.OSC_SFC,
+                transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+                label = "MatrixTitleTransition",
                 modifier = Modifier.weight(1f)
-            )
+            ) { isSfcTitle ->
+                Text(
+                    text = if (isSfcTitle) {
+                        "SFC DUAL-CHANNEL TERMINAL"
+                    } else {
+                        "BINARY PUNCH-CARD MATRIX (5×13)"
+                    },
+                    style = OscTextStyles.SectionTitle,
+                    color = HighlightWhite
+                )
+            }
             Spacer(modifier = Modifier.width(8.dp))
             StatusBadge(isValid = isValid)
         }
 
-        if (cannonVariant == CannonOriginVariant.OSC_SFC && sfcTerminal != null) {
-            SfcTerminalDisplay(sfcTerminal = sfcTerminal)
-        } else {
-            Mk6GridDisplay(binaryGrid = binaryGrid)
+        AnimatedContent(
+            targetState = isSfcDisplay,
+            transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+            label = "MatrixBodyTransition",
+            modifier = Modifier.fillMaxWidth()
+        ) { sfc ->
+            if (sfc && sfcTerminal != null) {
+                SfcTerminalDisplay(sfcTerminal = sfcTerminal)
+            } else {
+                Mk6GridDisplay(binaryGrid = binaryGrid)
+            }
         }
     }
 }
@@ -260,40 +285,51 @@ private fun LedBulb(
     inactiveColor: Color,
     bulbSize: Dp = 16.dp
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val onProgressRaw by animateFloatAsState(
+        targetValue = if (isOn) 1f else 0f,
+        animationSpec = if (reducedMotion) tween(80) else tween(210, easing = FastOutSlowInEasing),
+        label = "LedBulbIllumination"
+    )
+    val onProgress = onProgressRaw.coerceIn(0f, 1f)
+    val coreColor = lerp(inactiveColor, HighlightWhite, onProgress)
+    val midColor = lerp(AmoledBlack, activeColor, onProgress)
+    val edgeColor = lerp(AmoledBlack, activeColor.copy(alpha = 0.85f), onProgress)
+    val rimColor = lerp(Color(0x26FFFFFF), HighlightWhite.copy(alpha = 0.82f), onProgress)
+
     Box(
         modifier = Modifier
             .size(bulbSize)
             .shadow(
-                elevation = if (isOn) 8.dp else 0.dp,
+                elevation = (8f * onProgress).dp,
                 shape = CircleShape,
-                spotColor = activeColor,
-                ambientColor = activeColor
+                spotColor = activeColor.copy(alpha = onProgress),
+                ambientColor = activeColor.copy(alpha = onProgress)
             )
             .clip(CircleShape)
             .background(
-                if (isOn) {
-                    Brush.radialGradient(
-                        listOf(HighlightWhite, activeColor, activeColor.copy(alpha = 0.85f))
-                    )
-                } else {
-                    Brush.radialGradient(
-                        listOf(inactiveColor, AmoledBlack)
-                    )
-                }
+                Brush.radialGradient(
+                    listOf(coreColor, midColor, edgeColor)
+                )
             )
             .border(
                 width = 0.9.dp,
-                color = if (isOn) HighlightWhite.copy(alpha = 0.82f) else Color(0x26FFFFFF),
+                color = rimColor,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (isOn) {
+        if (onProgress > 0.05f) {
             val specularSize = (bulbSize * 0.28f).coerceAtLeast(2.5.dp)
             Box(
                 modifier = Modifier
                     .size(specularSize)
                     .offset(x = (-1.2).dp, y = (-1.2).dp)
+                    .graphicsLayer {
+                        alpha = onProgress
+                        scaleX = 0.6f + 0.4f * onProgress
+                        scaleY = 0.6f + 0.4f * onProgress
+                    }
                     .clip(CircleShape)
                     .background(HighlightWhite.copy(alpha = 0.9f))
             )

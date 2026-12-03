@@ -2,16 +2,17 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material3.Icon
@@ -31,7 +33,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -45,13 +46,18 @@ import com.example.domain.CannonOriginVariant
 import com.example.domain.FiringHistoryEntry
 import com.example.ui.components.*
 import com.example.ui.haptics.HapticEventType
+import com.example.ui.haptics.LocalVisualHapticState
+import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassPulseOverlay
+import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun HistoryScreen(
     history: List<FiringHistoryEntry>,
@@ -59,11 +65,14 @@ fun HistoryScreen(
     onClearHistory: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    sharedScope: SharedTransitionScope? = null,
+    screenVisibilityScope: AnimatedVisibilityScope? = null,
     onScrollProgressChanged: (Float) -> Unit = {}
 ) {
     val metrics = LocalPopupMetrics.current
+    val reducedMotion = LocalReducedMotion.current
     val context = LocalContext.current
-    val scrollState = rememberScrollState()
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -78,11 +87,19 @@ fun HistoryScreen(
         onScrollProgressChanged(scrollProgress)
     }
 
-    var revealedCount by remember(history.size) { mutableIntStateOf(0) }
-    LaunchedEffect(history.size) {
-        for (i in 1..history.size.coerceAtLeast(1)) {
-            revealedCount = i
-            delay(40L)
+    // Shared hero/secondary entries (#0/#1) remain solid from frame 0; entries #2+ cascade gently
+    var revealedCount by remember(history.size, reducedMotion) {
+        mutableIntStateOf(if (reducedMotion) history.size else 2)
+    }
+    LaunchedEffect(history.size, reducedMotion) {
+        if (reducedMotion) {
+            revealedCount = history.size
+        } else {
+            revealedCount = 2
+            for (i in 3..history.size.coerceAtLeast(2)) {
+                delay(35L)
+                revealedCount = i
+            }
         }
     }
 
@@ -110,164 +127,322 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 6.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GlassActionButton(
-                    text = "INPUTS",
-                    onClick = onBack,
-                    isPrimaryRed = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("history_back_button"),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Inputs",
-                            tint = HighlightWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                )
+                Box(modifier = Modifier.weight(1f)) {
+                    GlassActionButton(
+                        text = "INPUTS",
+                        onClick = onBack,
+                        isPrimaryRed = false,
+                        modifier = Modifier
+                            .oscSharedBounds(
+                                key = OscSharedKeys.NAV_BACK_PILL,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = RoundedCornerShape(999.dp),
+                                zIndexInOverlay = 2f
+                            )
+                            .testTag("history_back_button"),
+                        leadingIcon = {
+                            val vh = LocalVisualHapticState.current
+                            val arrowNudge by animateFloatAsState(
+                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -3.0f else 0f,
+                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
+                                label = "HistoryBackArrowNudge"
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to Inputs",
+                                tint = HighlightWhite,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer {
+                                        translationX = arrowNudge.dp.toPx()
+                                    }
+                            )
+                        }
+                    )
+                }
 
-                GlassActionButton(
-                    text = "CLEAR",
-                    onClick = onClearHistory,
-                    enabled = history.isNotEmpty(),
-                    isPrimaryRed = true,
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .testTag("history_clear_button"),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Clear History",
-                            tint = if (history.isNotEmpty()) HighlightWhite else MutedText,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                )
+                Box(modifier = Modifier.weight(0.9f)) {
+                    GlassActionButton(
+                        text = "CLEAR",
+                        onClick = onClearHistory,
+                        enabled = history.isNotEmpty(),
+                        isPrimaryRed = true,
+                        modifier = Modifier
+                            .oscSharedBounds(
+                                key = OscSharedKeys.PRIMARY_ORB,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = RoundedCornerShape(999.dp),
+                                zIndexInOverlay = 2.1f
+                            )
+                            .testTag("history_clear_button"),
+                        leadingIcon = {
+                            val vh = LocalVisualHapticState.current
+                            val sweepTilt by animateFloatAsState(
+                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -14f else 0f,
+                                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
+                                label = "ClearSweepTilt"
+                            )
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Clear History",
+                                tint = if (history.isNotEmpty()) HighlightWhite else MutedText,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .graphicsLayer {
+                                        rotationZ = sweepTilt
+                                    }
+                            )
+                        }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // Header Title
+            // Header Title, Brand Orb & Count Pill linked with SharedTransitionScope
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "FIRING HISTORY",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = if (metrics.isCompactWidth) 18.sp else MaterialTheme.typography.headlineMedium.fontSize
-                        ),
-                        color = HighlightWhite,
-                        letterSpacing = 1.4.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "LAST 5 SOLUTIONS · TAP TO RE-POPULATE INPUTS",
-                        style = OscTextStyles.MicroLabel,
-                        fontSize = if (metrics.isCompactWidth) 9.sp else OscTextStyles.MicroLabel.fontSize,
-                        color = LiveRed,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .oscSharedBounds(
+                                key = OscSharedKeys.BRAND_ORB,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                clipShape = CircleShape,
+                                zIndexInOverlay = 2.2f,
+                                useScaleToBounds = true
+                            )
+                            .clip(CircleShape)
+                            .background(Color(0xE628040C))
+                            .border(0.9.dp, LiveRed, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GpsFixed,
+                            contentDescription = null,
+                            tint = HighlightWhite,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .oscSharedBounds(
+                                key = OscSharedKeys.HEADER_TITLE,
+                                sharedScope = sharedScope,
+                                visibilityScope = screenVisibilityScope,
+                                zIndexInOverlay = 2f
+                            )
+                    ) {
+                        Text(
+                            text = "FIRING HISTORY",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = if (metrics.isCompactWidth) 18.sp else MaterialTheme.typography.headlineMedium.fontSize
+                            ),
+                            color = HighlightWhite,
+                            letterSpacing = 1.4.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "LAST 5 SOLUTIONS · TAP TO RE-POPULATE INPUTS",
+                            style = OscTextStyles.MicroLabel,
+                            fontSize = if (metrics.isCompactWidth) 9.sp else OscTextStyles.MicroLabel.fontSize,
+                            color = LiveRed,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
                     modifier = Modifier
+                        .oscSharedBounds(
+                            key = OscSharedKeys.HISTORY_ORB,
+                            sharedScope = sharedScope,
+                            visibilityScope = screenVisibilityScope,
+                            clipShape = RoundedCornerShape(999.dp),
+                            zIndexInOverlay = 2.1f,
+                            useScaleToBounds = false
+                        )
                         .clip(RoundedCornerShape(999.dp))
                         .background(Color(0x28FF1744))
                         .border(0.8.dp, LiveRed.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text(
-                        text = "${history.size} / 5",
-                        style = OscTextStyles.NumericCompact,
-                        fontSize = 11.sp,
-                        color = HighlightWhite
-                    )
+                    AnimatedContent(
+                        targetState = history.size,
+                        transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+                        label = "HistoryCounterTransition"
+                    ) { count ->
+                        Text(
+                            text = "$count / 5",
+                            style = OscTextStyles.NumericCompact,
+                            fontSize = 11.sp,
+                            color = HighlightWhite
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            if (history.isEmpty()) {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    isHighlighted = false
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xCC060608))
-                                .border(0.9.dp, Color(0x33FFFFFF), CircleShape),
-                            contentAlignment = Alignment.Center
+            // Single shared HERO_CARD slot guarantees unique key registration even during CLEAR crossfade
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .oscSharedBounds(
+                        key = OscSharedKeys.HERO_CARD,
+                        sharedScope = sharedScope,
+                        visibilityScope = screenVisibilityScope,
+                        clipShape = RoundedCornerShape(22.dp),
+                        zIndexInOverlay = 1.2f
+                    )
+            ) {
+                AnimatedContent(
+                    targetState = history.firstOrNull(),
+                    contentKey = { it?.id ?: -1L },
+                    transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
+                    label = "HistoryHeroSlotTransition",
+                    modifier = Modifier.fillMaxWidth()
+                ) { topEntry ->
+                    if (topEntry == null) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            isHighlighted = false
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = "Empty History",
-                                tint = LiveRed,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "NO FIRING SOLUTIONS STORED",
-                            style = OscTextStyles.SectionTitle,
-                            color = HighlightWhite,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Calculate a firing solution to log up to 5 recent configurations here for instant recall.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SecondaryText,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                history.forEachIndexed { index, entry ->
-                    AnimatedVisibility(
-                        visible = revealedCount > index,
-                        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                            slideInVertically(
-                                initialOffsetY = { it / 5 },
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xCC060608))
+                                        .border(0.9.dp, Color(0x33FFFFFF), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = "Empty History",
+                                        tint = LiveRed,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "NO FIRING SOLUTIONS STORED",
+                                    style = OscTextStyles.SectionTitle,
+                                    color = HighlightWhite,
+                                    textAlign = TextAlign.Center
                                 )
-                            )
-                    ) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Calculate a firing solution to log up to 5 recent configurations here for instant recall.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SecondaryText,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
                         HistoryEntryCard(
-                            index = index,
-                            entry = entry,
+                            index = 0,
+                            entry = topEntry,
                             modifier = Modifier
                                 .padding(bottom = 12.dp)
-                                .testTag("history_entry_$index"),
+                                .testTag("history_entry_0"),
                             onClick = {
-                                onSelectEntry(entry)
+                                onSelectEntry(topEntry)
                                 Toast.makeText(
                                     context,
-                                    "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
+                                    "Loaded target (${topEntry.targetX.toInt()}, ${topEntry.targetY.toInt()}, ${topEntry.targetZ.toInt()})",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                         )
+                    }
+                }
+            }
+
+            if (history.size > 1) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    history.drop(1).forEachIndexed { offsetIdx, entry ->
+                        val index = offsetIdx + 1
+                        val isShown = reducedMotion || revealedCount > index
+                        val revealProgress by animateFloatAsState(
+                            targetValue = if (isShown) 1f else 0f,
+                            animationSpec = if (reducedMotion) {
+                                tween(90)
+                            } else {
+                                spring(dampingRatio = 0.84f, stiffness = 360f)
+                            },
+                            label = "HistoryCardReveal_$index"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (index == 1) {
+                                        base.oscSharedBounds(
+                                            key = OscSharedKeys.SECONDARY_CARD,
+                                            sharedScope = sharedScope,
+                                            visibilityScope = screenVisibilityScope,
+                                            clipShape = RoundedCornerShape(20.dp),
+                                            zIndexInOverlay = 1f
+                                        )
+                                    } else {
+                                        base.graphicsLayer {
+                                            val p = revealProgress.coerceIn(0f, 1f)
+                                            alpha = p
+                                            if (!reducedMotion) {
+                                                translationY = (1f - p) * 14.dp.toPx()
+                                                val s = 0.975f + 0.025f * p
+                                                scaleX = s
+                                                scaleY = s
+                                            }
+                                        }
+                                    }
+                                }
+                        ) {
+                            HistoryEntryCard(
+                                index = index,
+                                entry = entry,
+                                modifier = Modifier
+                                    .padding(bottom = 12.dp)
+                                    .testTag("history_entry_$index"),
+                                onClick = {
+                                    onSelectEntry(entry)
+                                    Toast.makeText(
+                                        context,
+                                        "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -284,15 +459,15 @@ private fun HistoryEntryCard(
     onClick: () -> Unit
 ) {
     val metrics = LocalPopupMetrics.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "HistoryCardScale"
+    val visualState = rememberVisualHapticState(
+        pressedScale = 0.97f,
+        pressedIconScale = 0.86f
+    )
+    val pressGlow = visualState.animatedHighlightFactor()
+    val restoreNudge by animateFloatAsState(
+        targetValue = if (visualState.isPressedState && !visualState.reducedMotion) -2.5f else 0f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
+        label = "HistoryRestoreArrowNudge"
     )
 
     val timeLabel = remember(entry.id) {
@@ -311,19 +486,25 @@ private fun HistoryEntryCard(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = visualState.containerScale
+                scaleY = visualState.containerScale
             }
+            .liquidGlassPulseOverlay(
+                visualState = visualState,
+                cornerRadius = 20.dp,
+                pulseColor = LiveRed
+            )
             .liquidGlassClickable(
-                interactionSource = interactionSource,
+                interactionSource = visualState.interactionSource,
                 indication = ripple(color = LiveRed),
                 role = Role.Button,
                 tapHapticType = HapticEventType.SELECTION,
+                visualState = visualState,
                 onClick = onClick
             ),
         shape = RoundedCornerShape(20.dp),
         cornerRadius = 20.dp,
-        isHighlighted = index == 0,
+        isHighlighted = index == 0 || pressGlow > 0.35f,
         accentRimColor = if (index == 0) LiveRed else Crimson,
         contentPadding = PaddingValues(metrics.cardPadding)
     ) {
@@ -380,7 +561,14 @@ private fun HistoryEntryCard(
                         imageVector = Icons.Default.NorthWest,
                         contentDescription = "Restore inputs",
                         tint = LiveRed,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier
+                            .size(14.dp)
+                            .graphicsLayer {
+                                scaleX = visualState.iconScale
+                                scaleY = visualState.iconScale
+                                translationX = restoreNudge.dp.toPx()
+                                translationY = restoreNudge.dp.toPx()
+                            }
                     )
                 }
             }
@@ -435,7 +623,7 @@ private fun HistoryEntryCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Telemetry Footer Strip — wraps gracefully in narrow pop-up windows
+            // Telemetry Footer Strip
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
