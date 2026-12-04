@@ -48,8 +48,8 @@ import com.example.domain.FiringHistoryEntry
 import com.example.ui.components.*
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.LocalVisualHapticState
-import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
@@ -144,7 +144,7 @@ fun HistoryScreen(
                             .testTag("history_back_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val arrowNudge by animateFloatAsState(
+                            val arrowNudgeState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -3.0f else 0f,
                                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
                                 label = "HistoryBackArrowNudge"
@@ -156,7 +156,7 @@ fun HistoryScreen(
                                 modifier = Modifier
                                     .size(16.dp)
                                     .graphicsLayer {
-                                        translationX = arrowNudge.dp.toPx()
+                                        translationX = arrowNudgeState.value.dp.toPx()
                                     }
                             )
                         }
@@ -180,7 +180,7 @@ fun HistoryScreen(
                             .testTag("history_clear_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val sweepTilt by animateFloatAsState(
+                            val sweepTiltState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -14f else 0f,
                                 animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
                                 label = "ClearSweepTilt"
@@ -192,7 +192,7 @@ fun HistoryScreen(
                                 modifier = Modifier
                                     .size(17.dp)
                                     .graphicsLayer {
-                                        rotationZ = sweepTilt
+                                        rotationZ = sweepTiltState.value
                                     }
                             )
                         }
@@ -399,59 +399,61 @@ fun HistoryScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     retainedTailEntries.forEachIndexed { offsetIdx, entry ->
-                        val index = offsetIdx + 1
-                        val isShown = reducedMotion || revealedCount > index
-                        val revealProgress by animateFloatAsState(
-                            targetValue = if (isShown) 1f else 0f,
-                            animationSpec = if (reducedMotion) {
-                                tween(90)
-                            } else {
-                                spring(dampingRatio = 0.84f, stiffness = 360f)
-                            },
-                            label = "HistoryCardReveal_$index"
-                        )
+                        key(entry.id) {
+                            val index = offsetIdx + 1
+                            val isShown = reducedMotion || revealedCount > index
+                            val revealProgressState = animateFloatAsState(
+                                targetValue = if (isShown) 1f else 0f,
+                                animationSpec = if (reducedMotion) {
+                                    tween(90)
+                                } else {
+                                    spring(dampingRatio = 0.84f, stiffness = 360f)
+                                },
+                                label = "HistoryCardReveal_$index"
+                            )
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .let { base ->
-                                    if (index == 1) {
-                                        base.oscSharedBounds(
-                                            key = OscSharedKeys.SECONDARY_CARD,
-                                            sharedScope = sharedScope,
-                                            visibilityScope = screenVisibilityScope,
-                                            clipShape = RoundedCornerShape(20.dp),
-                                            zIndexInOverlay = 1f
-                                        )
-                                    } else {
-                                        base.graphicsLayer {
-                                            val p = revealProgress.coerceIn(0f, 1f)
-                                            alpha = p
-                                            if (!reducedMotion) {
-                                                translationY = (1f - p) * 14.dp.toPx()
-                                                val s = 0.975f + 0.025f * p
-                                                scaleX = s
-                                                scaleY = s
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { base ->
+                                        if (index == 1) {
+                                            base.oscSharedBounds(
+                                                key = OscSharedKeys.SECONDARY_CARD,
+                                                sharedScope = sharedScope,
+                                                visibilityScope = screenVisibilityScope,
+                                                clipShape = RoundedCornerShape(20.dp),
+                                                zIndexInOverlay = 1f
+                                            )
+                                        } else {
+                                            base.graphicsLayer {
+                                                val p = revealProgressState.value.coerceIn(0f, 1f)
+                                                alpha = p
+                                                if (!reducedMotion) {
+                                                    translationY = (1f - p) * 14.dp.toPx()
+                                                    val s = 0.975f + 0.025f * p
+                                                    scaleX = s
+                                                    scaleY = s
+                                                }
                                             }
                                         }
                                     }
-                                }
-                        ) {
-                            HistoryEntryCard(
-                                index = index,
-                                entry = entry,
-                                modifier = Modifier
-                                    .padding(bottom = 12.dp)
-                                    .testTag("history_entry_$index"),
-                                onClick = {
-                                    onSelectEntry(entry)
-                                    Toast.makeText(
-                                        context,
-                                        "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            )
+                            ) {
+                                HistoryEntryCard(
+                                    index = index,
+                                    entry = entry,
+                                    modifier = Modifier
+                                        .padding(bottom = 12.dp)
+                                        .testTag("history_entry_$index"),
+                                    onClick = {
+                                        onSelectEntry(entry)
+                                        Toast.makeText(
+                                            context,
+                                            "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -471,10 +473,11 @@ private fun HistoryEntryCard(
     val metrics = LocalPopupMetrics.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.97f,
-        pressedIconScale = 0.86f
+        pressedIconScale = 0.86f,
+        jumpHeightDp = 3.0f,
+        jumpExpandScale = 1.022f
     )
-    val pressGlow = visualState.animatedHighlightFactor()
-    val restoreNudge by animateFloatAsState(
+    val restoreNudgeState = animateFloatAsState(
         targetValue = if (visualState.isPressedState && !visualState.reducedMotion) -2.5f else 0f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
         label = "HistoryRestoreArrowNudge"
@@ -491,97 +494,95 @@ private fun HistoryEntryCard(
         "${entry.cannonVariant.displayName.uppercase()} · $modeShort"
     }
 
-    LiquidGlassSurface(
-        modifier = modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
-            .liquidGlassPulseOverlay(
-                visualState = visualState,
-                cornerRadius = 20.dp,
-                pulseColor = LiveRed
-            )
-            .liquidGlassClickable(
-                interactionSource = visualState.interactionSource,
-                indication = ripple(color = LiveRed),
-                role = Role.Button,
-                tapHapticType = HapticEventType.SELECTION,
-                visualState = visualState,
-                onClick = onClick
-            ),
-        shape = RoundedCornerShape(20.dp),
-        cornerRadius = 20.dp,
-        isHighlighted = index == 0 || pressGlow > 0.35f,
-        accentRimColor = if (index == 0) LiveRed else Crimson,
-        contentPadding = PaddingValues(metrics.cardPadding)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Top Row: Index + Variant/Mode + Timestamp + Restore Cue
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+    CompositionLocalProvider(LocalVisualHapticState provides visualState) {
+        LiquidGlassSurface(
+            modifier = modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .liquidGlassJumpTransform(visualState)
+                .liquidGlassPulseOverlay(
+                    visualState = visualState,
+                    cornerRadius = 20.dp,
+                    pulseColor = LiveRed
+                )
+                .liquidGlassClickable(
+                    interactionSource = visualState.interactionSource,
+                    indication = ripple(color = LiveRed),
+                    role = Role.Button,
+                    tapHapticType = HapticEventType.SELECTION,
+                    visualState = visualState,
+                    onClick = onClick
+                ),
+            shape = RoundedCornerShape(20.dp),
+            cornerRadius = 20.dp,
+            isHighlighted = index == 0,
+            accentRimColor = if (index == 0) LiveRed else Crimson,
+            contentPadding = PaddingValues(metrics.cardPadding)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Top Row: Index + Variant/Mode + Timestamp + Restore Cue
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (index == 0) Color(0x38FF1744) else Color(0xCC060608))
-                            .border(
-                                0.8.dp,
-                                if (index == 0) LiveRed else Color(0x2EFFFFFF),
-                                RoundedCornerShape(999.dp)
-                            )
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (index == 0) Color(0x38FF1744) else Color(0xCC060608))
+                                .border(
+                                    0.8.dp,
+                                    if (index == 0) LiveRed else Color(0x2EFFFFFF),
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "#${index + 1}",
+                                style = OscTextStyles.NumericCompact,
+                                fontSize = 10.sp,
+                                color = if (index == 0) LiveRed else HighlightWhite
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Text(
-                            text = "#${index + 1}",
-                            style = OscTextStyles.NumericCompact,
-                            fontSize = 10.sp,
-                            color = if (index == 0) LiveRed else HighlightWhite
+                            text = variantModeLabel,
+                            style = OscTextStyles.MicroLabel,
+                            color = HighlightWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Text(
-                        text = variantModeLabel,
-                        style = OscTextStyles.MicroLabel,
-                        color = HighlightWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = timeLabel,
+                            style = OscTextStyles.NumericCompact,
+                            fontSize = 10.sp,
+                            color = SecondaryText
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.NorthWest,
+                            contentDescription = "Restore inputs",
+                            tint = LiveRed,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = visualState.iconScale
+                                    scaleY = visualState.iconScale
+                                    translationX = restoreNudgeState.value.dp.toPx()
+                                    translationY = restoreNudgeState.value.dp.toPx()
+                                }
+                        )
+                    }
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = timeLabel,
-                        style = OscTextStyles.NumericCompact,
-                        fontSize = 10.sp,
-                        color = SecondaryText
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Default.NorthWest,
-                        contentDescription = "Restore inputs",
-                        tint = LiveRed,
-                        modifier = Modifier
-                            .size(14.dp)
-                            .graphicsLayer {
-                                scaleX = visualState.iconScale
-                                scaleY = visualState.iconScale
-                                translationX = restoreNudge.dp.toPx()
-                                translationY = restoreNudge.dp.toPx()
-                            }
-                    )
-                }
-            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -644,6 +645,7 @@ private fun HistoryEntryCard(
                 HistoryMetricChip("TNT", "%,d".format(entry.totalTnt), highlight = true)
                 HistoryMetricChip("TIME", entry.timeEstimate)
             }
+        }
         }
     }
 }

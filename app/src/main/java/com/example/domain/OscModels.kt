@@ -1,5 +1,8 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class Coordinates(
     val x: Double = 0.0,
     val y: Double = 64.0,
@@ -21,6 +24,7 @@ enum class FireMode(val displayName: String, val id: String) {
 
 val SFC_PAYLOAD_SIZES = listOf(16, 64, 256, 1024)
 
+@Immutable
 data class SfcTerminal(
     val orange: Int,
     val blue: Int,
@@ -28,24 +32,28 @@ data class SfcTerminal(
     val blueBits: List<Int>
 )
 
+@Immutable
 data class TimeBreakdown(
     val total: String,
     val payloadBuilding: String,
     val acceleration: String
 )
 
+@Immutable
 data class Vector3D(
     val x: Double,
     val y: Double,
     val z: Double
 )
 
+@Immutable
 data class Vector3I(
     val x: Int,
     val y: Int,
     val z: Int
 )
 
+@Immutable
 data class TntRequirements(
     val payloadTnt: Int,
     val payloadDescription: String,
@@ -57,6 +65,7 @@ data class TntRequirements(
     val stacksBreakdown: String
 )
 
+@Immutable
 data class CalculationResult(
     val diff: Vector3D,
     val dvPlus: Vector3D,
@@ -77,11 +86,13 @@ data class CalculationResult(
     val tntRequirements: TntRequirements
 )
 
+@Immutable
 data class ValidationResult(
     val isValid: Boolean,
     val errors: List<String>
 )
 
+@Immutable
 data class FiringHistoryEntry(
     val id: Long,
     val cannonVariant: CannonOriginVariant,
@@ -102,6 +113,7 @@ data class FiringHistoryEntry(
     val timeEstimate: String
 )
 
+@Immutable
 data class TargetPreset(
     val name: String,
     val x: Double,

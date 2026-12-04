@@ -384,7 +384,7 @@ fun ResultsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${"%,.1f".format(result.distance)}m · AZM ${"%.1f".format(result.azimuthDegrees)}°",
+                            text = "${"%,.1f".format(result.distance)}m · AZM ${"%.1f".format(result.azimuthDegrees)}° · ${result.timeEstimate}",
                             style = OscTextStyles.MicroLabel,
                             fontSize = 8.5.sp,
                             color = LiveRed,
@@ -432,23 +432,24 @@ fun ResultsScreen(
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 1. Azimuth & Alignment Radar Schematic (Shared Hero Container from Input TargetCard)
-            OscSchematicCanvas(
-                origin = state.origin,
-                target = state.target,
-                result = result,
+            // 1. Primary Results Panel: Binary Punch-Card Matrix / SFC Dual-Channel Terminal (Shared Hero Container)
+            LedMatrixDisplay(
+                binaryGrid = result.binaryGrid,
+                sfcTerminal = result.sfcTerminal,
+                cannonVariant = state.cannonVariant,
+                isValid = state.validationResult.isValid,
                 modifier = Modifier.oscSharedBounds(
                     key = OscSharedKeys.HERO_CARD,
                     sharedScope = sharedScope,
                     visibilityScope = screenVisibilityScope,
-                    clipShape = RoundedCornerShape(24.dp),
+                    clipShape = RoundedCornerShape(22.dp),
                     zIndexInOverlay = 1.2f
                 )
             )
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 2. TNT Munitions Requirements (Shared Secondary Container from Input CannonOriginCard)
+            // 2. TNT Munitions Requirements (Shared Secondary Container)
             TntMunitionsCard(
                 result = result,
                 cannonVariant = state.cannonVariant,
@@ -477,13 +478,12 @@ fun ResultsScreen(
                 }
             }
 
-            // 4. Punch Card LED Matrix / SFC Dual-Channel Terminal
+            // 4. Tactical Azimuth & Alignment Radar Schematic (Repositioned from #1 to previous Binary Punch Card slot)
             StaggeredGlassBlock(stepIndex = 4, revealedStep = revealedStep, reducedMotion = reducedMotion) {
-                LedMatrixDisplay(
-                    binaryGrid = result.binaryGrid,
-                    sfcTerminal = result.sfcTerminal,
-                    cannonVariant = state.cannonVariant,
-                    isValid = state.validationResult.isValid
+                OscSchematicCanvas(
+                    origin = state.origin,
+                    target = state.target,
+                    result = result
                 )
             }
 

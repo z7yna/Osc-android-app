@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
@@ -54,8 +55,8 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.example.domain.ValidPasscodes
 import com.example.ui.haptics.HapticEventType
-import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
@@ -352,13 +353,14 @@ fun PasscodePickerBottomSheet(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Close Button (>=48dp touch target) with glass compression & icon turn
+                    // Close Button (>=48dp touch target) with glass compression, jump & icon turn
                     val closeVisualState = rememberVisualHapticState(
                         pressedScale = 0.88f,
-                        pressedIconScale = 0.84f
+                        pressedIconScale = 0.84f,
+                        jumpHeightDp = 3.0f,
+                        jumpExpandScale = 1.040f
                     )
-                    val closeGlow = closeVisualState.animatedHighlightFactor()
-                    val closeRotation by animateFloatAsState(
+                    val closeRotationState = animateFloatAsState(
                         targetValue = if (closeVisualState.isPressedState && !closeVisualState.reducedMotion) 18f else 0f,
                         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
                         label = "DrawerCloseRotation"
@@ -367,17 +369,24 @@ fun PasscodePickerBottomSheet(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(38.dp)
-                            .graphicsLayer {
-                                scaleX = closeVisualState.containerScale
-                                scaleY = closeVisualState.containerScale
-                            }
+                            .liquidGlassJumpTransform(closeVisualState)
                             .clip(CircleShape)
-                            .background(Color(0x22FFFFFF).copy(alpha = 0.14f + 0.16f * closeGlow))
-                            .border(
-                                width = (1f + 0.35f * closeGlow).dp,
-                                color = Color.White.copy(alpha = 0.3f + 0.4f * closeGlow),
-                                shape = CircleShape
-                            )
+                            .drawBehind {
+                                val closeGlow = closeVisualState.highlightFactor
+                                drawCircle(
+                                    color = Color(0x22FFFFFF).copy(alpha = (0.14f + 0.16f * closeGlow).coerceIn(0f, 1f))
+                                )
+                                drawCircle(
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            HighlightWhite.copy(alpha = (0.34f + 0.36f * closeGlow).coerceIn(0f, 1f)),
+                                            ChromaticCyanEdge.copy(alpha = 0.22f),
+                                            LiveRed.copy(alpha = (0.30f + 0.38f * closeGlow).coerceIn(0f, 1f))
+                                        )
+                                    ),
+                                    style = Stroke(width = (1f + 0.35f * closeGlow).dp.toPx())
+                                )
+                            }
                             .liquidGlassPulseOverlay(
                                 visualState = closeVisualState,
                                 cornerRadius = 999.dp,
@@ -403,7 +412,7 @@ fun PasscodePickerBottomSheet(
                                 .graphicsLayer {
                                     scaleX = closeVisualState.iconScale
                                     scaleY = closeVisualState.iconScale
-                                    rotationZ = closeRotation
+                                    rotationZ = closeRotationState.value
                                 }
                         )
                     }
@@ -411,7 +420,7 @@ fun PasscodePickerBottomSheet(
 
                 Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 10.dp else 16.dp))
 
-                // Adaptive Grid of Passcodes
+                // Adaptive Grid of Passcodes with stable item keys
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = if (metrics.isCompactWidth) 78.dp else 94.dp),
                     horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 8.dp else 10.dp),
@@ -421,7 +430,7 @@ fun PasscodePickerBottomSheet(
                         .weight(1f)
                         .testTag("passcode_grid")
                 ) {
-                    items(passcodes) { code ->
+                    items(passcodes, key = { it }) { code ->
                         val isSelected = code == currentPasscode
                         PasscodeCell(
                             passcode = code,
@@ -447,25 +456,16 @@ private fun PasscodeCell(
     val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.93f,
-        pressedIconScale = 0.86f
+        pressedIconScale = 0.86f,
+        jumpHeightDp = 2.6f,
+        jumpExpandScale = 1.032f
     )
-    val pressGlow = visualState.animatedHighlightFactor()
     val selFactorRaw by animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = if (reducedMotion) androidx.compose.animation.core.tween(80) else OscMotion.microSpring(),
+        animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring(),
         label = "PasscodeCellSelection"
     )
     val sel = selFactorRaw.coerceIn(0f, 1f)
-    val animatedElevation by animateDpAsState(
-        targetValue = when {
-            visualState.isPressedState -> 2.dp
-            isSelected -> 10.dp
-            else -> 2.dp
-        },
-        animationSpec = if (reducedMotion) androidx.compose.animation.core.tween(80) else OscMotion.dpSpring(),
-        label = "PasscodeCellElevation"
-    )
-
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -473,15 +473,7 @@ private fun PasscodeCell(
             .fillMaxWidth()
             .height(50.dp)
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
-            .shadow(
-                elevation = animatedElevation,
-                shape = shape,
-                spotColor = androidx.compose.ui.graphics.lerp(AmoledBlack, LiveRed, sel)
-            )
+            .liquidGlassJumpTransform(visualState)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -496,12 +488,13 @@ private fun PasscodeCell(
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 16.dp.toPx()
+                val pressGlow = visualState.highlightFactor
                 if (pressGlow > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                HighlightWhite.copy(alpha = 0.24f * pressGlow),
-                                LiveRed.copy(alpha = 0.18f * pressGlow),
+                                HighlightWhite.copy(alpha = (0.24f * pressGlow).coerceIn(0f, 1f)),
+                                LiveRed.copy(alpha = (0.18f * pressGlow).coerceIn(0f, 1f)),
                                 Color.Transparent
                             ),
                             center = Offset(w * 0.5f, h * 0.3f),
@@ -510,17 +503,18 @@ private fun PasscodeCell(
                         cornerRadius = CornerRadius(r, r)
                     )
                 }
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            HighlightWhite.copy(alpha = (0.20f + 0.55f * sel + 0.20f * pressGlow).coerceIn(0f, 1f)),
+                            ChromaticCyanEdge.copy(alpha = (0.14f + 0.16f * pressGlow).coerceIn(0f, 1f)),
+                            androidx.compose.ui.graphics.lerp(Color(0x18FFFFFF), LiveRed, sel)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = (0.85f + 0.5f * sel + 0.35f * pressGlow).dp.toPx())
+                )
             }
-            .border(
-                width = (0.8f + 0.5f * sel + 0.35f * pressGlow).dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        HighlightWhite.copy(alpha = (0.20f + 0.55f * sel + 0.20f * pressGlow).coerceIn(0f, 1f)),
-                        androidx.compose.ui.graphics.lerp(Color(0x18FFFFFF), LiveRed, sel)
-                    )
-                ),
-                shape = shape
-            )
             .liquidGlassPulseOverlay(
                 visualState = visualState,
                 cornerRadius = 16.dp,

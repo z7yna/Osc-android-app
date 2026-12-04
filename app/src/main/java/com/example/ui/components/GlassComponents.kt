@@ -8,7 +8,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -30,11 +29,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -47,16 +48,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.LocalVisualHapticState
-import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Primary Optical Liquid Glass Card backed by LiquidGlassSurface.
+ * Primary Prism Warp Optical Liquid Glass Card backed by LiquidGlassSurface.
  */
 @Composable
 fun GlassCard(
@@ -82,8 +85,8 @@ fun GlassCard(
 }
 
 /**
- * Touch-reactive Optical Glass Pill / Action Button with physical press compression,
- * spring rebound, reflection shift, and single long-press glass pulse.
+ * Touch-reactive Prism Warp Glass Pill / Action Button with physical press compression,
+ * quick upward jump + scale expansion, animated reflection highlight, and zero idle recompositions.
  */
 @Composable
 fun GlassActionButton(
@@ -98,34 +101,43 @@ fun GlassActionButton(
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
-        pressedScale = 0.955f,
+        pressedScale = 0.945f,
         pressedIconScale = 0.86f,
+        jumpHeightDp = 3.2f,
+        jumpExpandScale = 1.030f,
         enabled = enabled
     )
     var touchPos by remember { mutableStateOf<Offset?>(null) }
     var btnSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val enabledFactorRaw by animateFloatAsState(
-        targetValue = if (enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(90) else tween(200, easing = FastOutSlowInEasing),
-        label = "GlassBtnEnabledFactor"
-    )
-    val enabledFactor = enabledFactorRaw.coerceIn(0f, 1f)
-    val touchGlow = visualState.animatedHighlightFactor(enabled)
+    val enabledAnim = remember { Animatable(if (enabled) 1f else 0f) }
+    LaunchedEffect(enabled, reducedMotion) {
+        enabledAnim.animateTo(
+            targetValue = if (enabled) 1f else 0f,
+            animationSpec = if (reducedMotion) tween(90) else tween(200, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val touchXAnim = remember { Animatable(0f) }
+    val touchYAnim = remember { Animatable(0f) }
+    LaunchedEffect(touchPos, btnSize, reducedMotion) {
+        val target = touchPos ?: Offset(btnSize.width * 0.5f, btnSize.height * 0.2f)
+        val spec = if (reducedMotion) tween<Float>(80) else spring(stiffness = Spring.StiffnessMediumLow)
+        coroutineScope {
+            launch { touchXAnim.animateTo(target.x, spec) }
+            launch { touchYAnim.animateTo(target.y, spec) }
+        }
+    }
+
     val animatedElevation by animateDpAsState(
         targetValue = when {
             !enabled -> 3.dp
             visualState.isPressedState -> if (isPrimaryRed) 6.dp else 3.dp
-            isPrimaryRed -> 18.dp
+            isPrimaryRed -> 16.dp
             else -> 8.dp
         },
         animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
         label = "GlassBtnElevation"
-    )
-    val animatedTouch by animateOffsetAsState(
-        targetValue = touchPos ?: Offset(btnSize.width * 0.5f, btnSize.height * 0.2f),
-        animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
-        label = "GlassBtnTouch"
     )
     val animatedTextColor by animateColorAsState(
         targetValue = if (enabled) HighlightWhite else MutedText,
@@ -140,10 +152,7 @@ fun GlassActionButton(
             .fillMaxWidth()
             .heightIn(min = if (metrics.isCompactHeight) 48.dp else 54.dp)
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .onSizeChanged { btnSize = it }
             .pointerInput(enabled) {
                 awaitPointerEventScope {
@@ -159,71 +168,79 @@ fun GlassActionButton(
                 shape = shape,
                 ambientColor = AmoledBlack,
                 spotColor = if (isPrimaryRed) {
-                    androidx.compose.ui.graphics.lerp(
-                        Crimson.copy(alpha = 0.14f),
-                        LiveRed.copy(alpha = 0.55f + 0.25f * touchGlow),
-                        enabledFactor
-                    )
+                    Crimson.copy(alpha = if (enabled) 0.52f else 0.14f)
                 } else {
-                    Crimson.copy(alpha = (0.2f + 0.2f * touchGlow) * enabledFactor)
+                    Crimson.copy(alpha = if (enabled) 0.20f else 0f)
                 }
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isPrimaryRed) {
-                        listOf(
-                            androidx.compose.ui.graphics.lerp(Color(0x99121216), Color(0xE63D0612), enabledFactor),
-                            androidx.compose.ui.graphics.lerp(Color(0xB309090B), Color(0xE61F0208), enabledFactor),
-                            androidx.compose.ui.graphics.lerp(Color(0xCC060608), Color(0xF20D0104), enabledFactor)
-                        )
-                    } else {
-                        listOf(
-                            androidx.compose.ui.graphics.lerp(Color(0x99121216), Color(0xD918181D), enabledFactor),
-                            androidx.compose.ui.graphics.lerp(Color(0xB309090B), Color(0xE60B0B0F), enabledFactor)
-                        )
-                    }
-                )
-            )
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val radius = h / 2f
+                val corner = CornerRadius(radius, radius)
+                val enabledFactor = enabledAnim.value.coerceIn(0f, 1f)
+                val touchGlow = if (enabled) visualState.highlightFactor else 0f
+                val jumpBoost = (-visualState.containerTranslationYDp).coerceIn(0f, 4f) / 3.2f
+                val animatedTouch = if (touchPos != null || touchGlow > 0.01f) {
+                    Offset(touchXAnim.value, touchYAnim.value)
+                } else {
+                    Offset(w * 0.5f, h * 0.2f)
+                }
+
+                // Optical smoked/crimson base fill
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (isPrimaryRed) {
+                            listOf(
+                                lerp(Color(0x99121216), Color(0xE63D0612), enabledFactor),
+                                lerp(Color(0xB309090B), Color(0xE61F0208), enabledFactor),
+                                lerp(Color(0xCC060608), Color(0xF20D0104), enabledFactor)
+                            )
+                        } else {
+                            listOf(
+                                lerp(Color(0x99121216), Color(0xD918181D), enabledFactor),
+                                lerp(Color(0xB309090B), Color(0xE60B0B0F), enabledFactor)
+                            )
+                        }
+                    ),
+                    cornerRadius = corner
+                )
 
                 if (isPrimaryRed && enabledFactor > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                LiveRed.copy(alpha = (0.26f + 0.26f * touchGlow) * enabledFactor),
-                                Crimson.copy(alpha = (0.14f + 0.10f * touchGlow) * enabledFactor),
+                                LiveRed.copy(alpha = ((0.24f + 0.26f * touchGlow + 0.10f * jumpBoost) * enabledFactor).coerceIn(0f, 1f)),
+                                Crimson.copy(alpha = ((0.14f + 0.10f * touchGlow) * enabledFactor).coerceIn(0f, 1f)),
                                 Color.Transparent
                             ),
                             center = animatedTouch,
                             radius = (w * 0.58f).coerceAtLeast(1f)
                         ),
-                        cornerRadius = CornerRadius(radius, radius)
+                        cornerRadius = corner
                     )
                 }
 
-                // Specular top glass curve brightens subtly under finger compression
+                // Specular top glass curve surges subtly upward on press & jump
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = (0.06f + 0.14f * enabledFactor) + 0.14f * touchGlow),
+                            HighlightWhite.copy(alpha = ((0.06f + 0.14f * enabledFactor) + 0.16f * touchGlow + 0.10f * jumpBoost).coerceIn(0f, 1f)),
                             Color.Transparent
                         ),
                         startY = 0f,
                         endY = (h * (0.52f - 0.08f * touchGlow)).coerceAtLeast(1f)
                     ),
-                    cornerRadius = CornerRadius(radius, radius)
+                    cornerRadius = corner
                 )
 
                 val spotRadius = (h * 1.45f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = 0.28f * touchGlow * enabledFactor),
+                            HighlightWhite.copy(alpha = (0.28f * touchGlow * enabledFactor).coerceIn(0f, 1f)),
                             Color.Transparent
                         ),
                         center = animatedTouch,
@@ -233,31 +250,46 @@ fun GlassActionButton(
                     center = animatedTouch
                 )
 
+                // Inner chromatic prism dispersion rim
+                val rimInset = 1.6.dp.toPx()
+                if (w > rimInset * 4f && h > rimInset * 3f) {
+                    val innerR = (radius - rimInset).coerceAtLeast(1f)
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                ChromaticCyanEdge.copy(alpha = (0.24f + 0.22f * jumpBoost) * enabledFactor),
+                                Color.Transparent,
+                                LiveRed.copy(alpha = (0.20f + 0.16f * touchGlow) * enabledFactor)
+                            )
+                        ),
+                        topLeft = Offset(rimInset, rimInset),
+                        size = Size(w - rimInset * 2f, h - rimInset * 2f),
+                        cornerRadius = CornerRadius(innerR, innerR),
+                        style = Stroke(width = 0.85.dp.toPx())
+                    )
+                }
+
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = (0.18f + 0.37f * enabledFactor) + 0.28f * touchGlow),
+                            HighlightWhite.copy(alpha = ((0.18f + 0.37f * enabledFactor) + 0.26f * touchGlow + 0.12f * jumpBoost).coerceIn(0f, 1f)),
                             if (isPrimaryRed) {
-                                androidx.compose.ui.graphics.lerp(
+                                lerp(
                                     Color(0x28FFFFFF),
-                                    LiveRed.copy(alpha = 0.78f + 0.18f * touchGlow),
+                                    LiveRed.copy(alpha = (0.78f + 0.18f * touchGlow).coerceIn(0f, 1f)),
                                     enabledFactor
                                 )
                             } else {
-                                androidx.compose.ui.graphics.lerp(
-                                    Color(0x20FFFFFF),
-                                    GlassHairlineWhite,
-                                    enabledFactor
-                                )
+                                lerp(Color(0x20FFFFFF), GlassHairlineWhite, enabledFactor)
                             },
                             if (isPrimaryRed) {
-                                androidx.compose.ui.graphics.lerp(Color(0x22FFFFFF), DeepRed, enabledFactor)
+                                lerp(Color(0x22FFFFFF), DeepRed, enabledFactor)
                             } else {
                                 Color(0x33FFFFFF)
                             }
                         )
                     ),
-                    cornerRadius = CornerRadius(radius, radius),
+                    cornerRadius = corner,
                     style = Stroke(width = (1.2f + 0.35f * touchGlow).dp.toPx())
                 )
             }
@@ -319,7 +351,8 @@ fun GlassActionButton(
 }
 
 /**
- * Recessed optical smoked-obsidian glass lens well for coordinate and parameter entry.
+ * Recessed optical smoked-obsidian glass lens well for coordinate and parameter entry,
+ * equipped with press-and-jump feedback & prism bevel edge dispersion.
  */
 @Composable
 fun LiquidGlassWell(
@@ -334,12 +367,12 @@ fun LiquidGlassWell(
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
-        pressedScale = 0.962f,
-        pressedIconScale = 0.92f
+        pressedScale = 0.955f,
+        pressedIconScale = 0.90f,
+        jumpHeightDp = 2.4f,
+        jumpExpandScale = 1.022f
     )
-    val pressGlow = visualState.animatedHighlightFactor()
 
-    // Subtle glass specular shimmer when preset or mode switch updates an inactive well's value
     val valueUpdateShimmer = remember { Animatable(0f) }
     var lastObservedValue by remember { mutableStateOf(value) }
     LaunchedEffect(value) {
@@ -352,15 +385,18 @@ fun LiquidGlassWell(
         }
     }
 
-    val activeProgress by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 90 else 220),
-        label = "WellActive"
-    )
+    val activeAnim = remember { Animatable(if (isActive) 1f else 0f) }
+    LaunchedEffect(isActive, reducedMotion) {
+        activeAnim.animateTo(
+            targetValue = if (isActive) 1f else 0f,
+            animationSpec = tween(if (reducedMotion) 90 else 220)
+        )
+    }
+
     val animatedElevation by animateDpAsState(
         targetValue = when {
             visualState.isPressedState -> 1.dp
-            isActive -> 12.dp
+            isActive -> 10.dp
             else -> 2.dp
         },
         animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
@@ -378,57 +414,56 @@ fun LiquidGlassWell(
         modifier = modifier
             .heightIn(min = if (metrics.isCompactHeight) 50.dp else 58.dp)
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .shadow(
                 elevation = animatedElevation,
                 shape = shape,
                 ambientColor = AmoledBlack,
-                spotColor = if (isActive) LiveRed.copy(alpha = 0.55f) else AmoledBlack
+                spotColor = if (isActive) LiveRed.copy(alpha = 0.50f) else AmoledBlack
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xEB040406),
-                        Color(0xDF09090D),
-                        Color(0xD4101016)
-                    )
-                )
-            )
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 14.dp.toPx()
+                val corner = CornerRadius(r, r)
+                val activeProgress = activeAnim.value.coerceIn(0f, 1f)
+                val pressGlow = visualState.highlightFactor
+                val jumpBoost = (-visualState.containerTranslationYDp).coerceIn(0f, 3f) / 2.4f
 
-                val combinedGlow = maxOf(activeProgress, pressGlow * 0.75f, valueUpdateShimmer.value * 0.55f)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xEB040406), Color(0xDF09090D), Color(0xD4101016))
+                    ),
+                    cornerRadius = corner
+                )
+
+                val combinedGlow = maxOf(activeProgress, pressGlow * 0.78f, valueUpdateShimmer.value * 0.55f)
                 if (combinedGlow > 0.01f) {
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                LiveRed.copy(alpha = 0.24f * combinedGlow),
-                                DeepRed.copy(alpha = 0.14f * combinedGlow),
+                                LiveRed.copy(alpha = (0.24f * combinedGlow).coerceIn(0f, 1f)),
+                                DeepRed.copy(alpha = (0.14f * combinedGlow).coerceIn(0f, 1f)),
                                 Color.Transparent
                             ),
                             center = Offset(w * 0.5f, h * (0.65f - 0.15f * pressGlow)),
                             radius = (maxOf(w, h) * 0.78f).coerceAtLeast(1f)
                         ),
-                        cornerRadius = CornerRadius(r, r)
+                        cornerRadius = corner
                     )
                 }
 
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            AmoledBlack.copy(alpha = 0.7f + 0.15f * pressGlow),
+                            AmoledBlack.copy(alpha = (0.7f + 0.15f * pressGlow).coerceIn(0f, 1f)),
                             Color.Transparent,
-                            HighlightWhite.copy(alpha = 0.05f + 0.08f * pressGlow)
+                            HighlightWhite.copy(alpha = (0.05f + 0.08f * pressGlow + 0.06f * jumpBoost).coerceIn(0f, 1f))
                         )
                     ),
-                    cornerRadius = CornerRadius(r, r)
+                    cornerRadius = corner
                 )
 
                 val inset = min(10.dp.toPx(), w * 0.25f)
@@ -438,9 +473,9 @@ fun LiquidGlassWell(
                             colors = listOf(
                                 Color.Transparent,
                                 if (isActive) {
-                                    LiveRed.copy(alpha = 0.85f + 0.15f * pressGlow)
+                                    LiveRed.copy(alpha = (0.85f + 0.15f * pressGlow).coerceIn(0f, 1f))
                                 } else {
-                                    HighlightWhite.copy(alpha = 0.25f + 0.45f * pressGlow)
+                                    HighlightWhite.copy(alpha = (0.25f + 0.45f * pressGlow + 0.15f * jumpBoost).coerceIn(0f, 1f))
                                 },
                                 Color.Transparent
                             )
@@ -451,23 +486,24 @@ fun LiquidGlassWell(
                     )
                 }
 
+                // Prism edge chromatic bevel rim
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = if (isActive) {
                             listOf(
-                                HighlightWhite.copy(alpha = 0.55f + 0.25f * pressGlow),
+                                HighlightWhite.copy(alpha = (0.55f + 0.25f * pressGlow).coerceIn(0f, 1f)),
                                 LiveRed,
                                 Crimson.copy(alpha = 0.65f)
                             )
                         } else {
                             listOf(
-                                Color(0x22FFFFFF).copy(alpha = 0.14f + 0.35f * pressGlow),
-                                LiveRed.copy(alpha = 0.10f + 0.32f * pressGlow),
+                                HighlightWhite.copy(alpha = (0.16f + 0.34f * pressGlow + 0.15f * jumpBoost).coerceIn(0f, 1f)),
+                                lerp(ChromaticCyanEdge.copy(alpha = 0.18f), LiveRed, (0.35f * pressGlow).coerceIn(0f, 1f)),
                                 Color(0x2EFFFFFF)
                             )
                         }
                     ),
-                    cornerRadius = CornerRadius(r, r),
+                    cornerRadius = corner,
                     style = Stroke(width = if (isActive) 1.35.dp.toPx() else (0.9f + 0.35f * pressGlow).dp.toPx())
                 )
             }
@@ -548,8 +584,8 @@ fun LiquidGlassWell(
 }
 
 /**
- * Compact touch-reactive optical glass chip/pill with >=48dp minimum touch target compliance,
- * spring compression/rebound, glass reflection bloom, and optional icon animation slot.
+ * Compact touch-reactive Prism Glass chip/pill with >=48dp minimum touch target compliance,
+ * physical press-and-jump animation, zero idle recomposition, and icon synchronization.
  */
 @Composable
 fun LiquidGlassPill(
@@ -563,20 +599,23 @@ fun LiquidGlassPill(
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
-        pressedScale = 0.935f,
-        pressedIconScale = 0.86f
+        pressedScale = 0.93f,
+        pressedIconScale = 0.86f,
+        jumpHeightDp = 3.0f,
+        jumpExpandScale = 1.032f
     )
-    val pressGlow = visualState.animatedHighlightFactor()
-    val selectedFactorRaw by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring(),
-        label = "PillSelectedFactor"
-    )
-    val s = selectedFactorRaw.coerceIn(0f, 1f)
+    val selectedAnim = remember { Animatable(if (isSelected) 1f else 0f) }
+    LaunchedEffect(isSelected, reducedMotion) {
+        selectedAnim.animateTo(
+            targetValue = if (isSelected) 1f else 0f,
+            animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring()
+        )
+    }
+
     val animatedElevation by animateDpAsState(
         targetValue = when {
             visualState.isPressedState -> 2.dp
-            isSelected -> 10.dp
+            isSelected -> 8.dp
             else -> 0.dp
         },
         animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
@@ -593,10 +632,7 @@ fun LiquidGlassPill(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .clip(shape)
             .liquidGlassClickable(
                 interactionSource = visualState.interactionSource,
@@ -615,22 +651,23 @@ fun LiquidGlassPill(
                 .shadow(
                     elevation = animatedElevation,
                     shape = shape,
-                    spotColor = LiveRed.copy(alpha = 0.6f * s)
+                    spotColor = LiveRed.copy(alpha = if (isSelected) 0.55f else 0f)
                 )
                 .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xB30F0F13),
-                            Color(0xCC060608)
-                        )
-                    )
-                )
                 .drawBehind {
                     val w = size.width
                     val h = size.height
                     if (w <= 1f || h <= 1f) return@drawBehind
                     val radius = h / 2f
+                    val corner = CornerRadius(radius, radius)
+                    val s = selectedAnim.value.coerceIn(0f, 1f)
+                    val pressGlow = visualState.highlightFactor
+                    val jumpBoost = (-visualState.containerTranslationYDp).coerceIn(0f, 4f) / 3.0f
+
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xB30F0F13), Color(0xCC060608))),
+                        cornerRadius = corner
+                    )
 
                     if (s > 0.01f) {
                         drawRoundRect(
@@ -640,35 +677,38 @@ fun LiquidGlassPill(
                                     Color(0xEB220209).copy(alpha = 0.92f * s)
                                 )
                             ),
-                            cornerRadius = CornerRadius(radius, radius)
+                            cornerRadius = corner
                         )
                     }
 
-                    if (pressGlow > 0.01f) {
+                    if (pressGlow > 0.01f || jumpBoost > 0.01f) {
+                        val glowStrength = maxOf(pressGlow, jumpBoost * 0.7f)
                         drawRoundRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = 0.22f * pressGlow),
-                                    LiveRed.copy(alpha = 0.16f * pressGlow),
+                                    HighlightWhite.copy(alpha = (0.22f * glowStrength).coerceIn(0f, 1f)),
+                                    LiveRed.copy(alpha = (0.16f * glowStrength).coerceIn(0f, 1f)),
                                     Color.Transparent
                                 ),
                                 center = Offset(w * 0.5f, h * 0.3f),
                                 radius = (w * 0.65f).coerceAtLeast(1f)
                             ),
-                            cornerRadius = CornerRadius(radius, radius)
+                            cornerRadius = corner
                         )
                     }
+
+                    // Prism Warp rim + chromatic highlight border
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                HighlightWhite.copy(alpha = (0.22f + 0.38f * s + 0.25f * pressGlow + 0.14f * jumpBoost).coerceIn(0f, 1f)),
+                                lerp(ChromaticCyanEdge.copy(alpha = 0.32f), LiveRed, s)
+                            )
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = (0.85f + 0.3f * s + 0.3f * pressGlow).dp.toPx())
+                    )
                 }
-                .border(
-                    width = (0.8f + 0.3f * s + 0.3f * pressGlow).dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            HighlightWhite.copy(alpha = (0.20f + 0.40f * s + 0.25f * pressGlow).coerceIn(0f, 1f)),
-                            androidx.compose.ui.graphics.lerp(Color(0x14FFFFFF), LiveRed, s)
-                        )
-                    ),
-                    shape = shape
-                )
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
                     cornerRadius = 999.dp,
@@ -778,7 +818,7 @@ fun StatusBadge(
 }
 
 /**
- * Shared Circular Optical History Button with animated count badge and rewind tilt.
+ * Shared Circular Optical History Button with animated count badge, rewind tilt, and press-and-jump physics.
  */
 @Composable
 fun HeaderHistoryButton(
@@ -791,9 +831,10 @@ fun HeaderHistoryButton(
     val reducedMotion = LocalReducedMotion.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.90f,
-        pressedIconScale = 0.84f
+        pressedIconScale = 0.84f,
+        jumpHeightDp = 3.5f,
+        jumpExpandScale = 1.045f
     )
-    val pressGlow = visualState.animatedHighlightFactor()
     val rewindTilt by animateFloatAsState(
         targetValue = if (visualState.isPressedState && !visualState.reducedMotion) -20f else 0f,
         animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
@@ -805,10 +846,7 @@ fun HeaderHistoryButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .testTag(testTagName),
         contentAlignment = Alignment.Center
     ) {
@@ -818,42 +856,50 @@ fun HeaderHistoryButton(
                 .shadow(
                     elevation = if (visualState.isPressedState) 2.dp else 8.dp,
                     shape = CircleShape,
-                    spotColor = LiveRed.copy(alpha = 0.35f + 0.3f * pressGlow)
+                    spotColor = LiveRed.copy(alpha = 0.40f)
                 )
                 .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xD916161C), Color(0xEB070709))
-                    )
-                )
                 .drawBehind {
                     val w = size.width
                     val h = size.height
                     if (w <= 1f || h <= 1f) return@drawBehind
-                    if (pressGlow > 0.01f) {
-                        val r = (size.minDimension * 0.65f).coerceAtLeast(1f)
+                    val r = size.minDimension / 2f
+                    val pressGlow = visualState.highlightFactor
+                    val jumpBoost = (-visualState.containerTranslationYDp).coerceIn(0f, 4f) / 3.5f
+
+                    drawCircle(
+                        brush = Brush.verticalGradient(listOf(Color(0xD916161C), Color(0xEB070709))),
+                        radius = r
+                    )
+
+                    if (pressGlow > 0.01f || jumpBoost > 0.01f) {
+                        val glow = maxOf(pressGlow, jumpBoost * 0.7f)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    HighlightWhite.copy(alpha = 0.22f * pressGlow),
-                                    LiveRed.copy(alpha = 0.22f * pressGlow),
+                                    HighlightWhite.copy(alpha = (0.24f * glow).coerceIn(0f, 1f)),
+                                    LiveRed.copy(alpha = (0.22f * glow).coerceIn(0f, 1f)),
                                     Color.Transparent
                                 ),
-                                radius = r
-                            )
+                                radius = (r * 1.1f).coerceAtLeast(1f)
+                            ),
+                            radius = r
                         )
                     }
+
+                    // Prism dispersion bezel stroke
+                    drawCircle(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                HighlightWhite.copy(alpha = (0.45f + 0.35f * pressGlow + 0.14f * jumpBoost).coerceIn(0f, 1f)),
+                                ChromaticCyanEdge.copy(alpha = (0.22f + 0.20f * jumpBoost).coerceIn(0f, 1f)),
+                                Crimson.copy(alpha = (0.60f + 0.30f * pressGlow).coerceIn(0f, 1f))
+                            )
+                        ),
+                        radius = (r - 0.6.dp.toPx()).coerceAtLeast(1f),
+                        style = Stroke(width = (0.95f + 0.35f * pressGlow).dp.toPx())
+                    )
                 }
-                .border(
-                    width = (0.9f + 0.35f * pressGlow).dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            HighlightWhite.copy(alpha = 0.45f + 0.35f * pressGlow),
-                            Crimson.copy(alpha = 0.6f + 0.3f * pressGlow)
-                        )
-                    ),
-                    shape = CircleShape
-                )
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
                     cornerRadius = 999.dp,

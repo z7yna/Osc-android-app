@@ -11,8 +11,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -39,7 +44,9 @@ import com.example.ui.HapticEvent
 import com.example.ui.ScreenMode
 import com.example.ui.components.AmoledRedAtmosphereBackground
 import com.example.ui.components.CustomKeypad
+import com.example.ui.components.LocalPrismBackdropState
 import com.example.ui.components.PasscodePickerBottomSheet
+import com.example.ui.components.PrismBackdropState
 import com.example.ui.haptics.LocalHapticManager
 import com.example.ui.haptics.rememberHapticFeedbackManager
 import com.example.ui.screens.HistoryScreen
@@ -52,6 +59,7 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.OscMotion
 import com.example.ui.theme.PopupLayoutMetrics
 import kotlinx.coroutines.delay
+import kotlin.math.PI
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -179,17 +187,40 @@ fun FireControlApp(
         ScreenMode.HISTORY -> historyScrollProgress + 0.2f
     }
 
-    val animatedParallax by animateFloatAsState(
+    val animatedParallaxState = animateFloatAsState(
         targetValue = targetScrollProgress,
         animationSpec = if (reducedMotion) tween(90) else spring(stiffness = Spring.StiffnessLow),
         label = "RootsParallax"
     )
 
+    val rootsPhaseState: State<Float> = if (reducedMotion) {
+        remember { mutableFloatStateOf(0f) }
+    } else {
+        val rootsTransition = rememberInfiniteTransition(label = "GlobalPrismRootsAtmosphere")
+        rootsTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat() * 12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 56000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "GlobalRootsTime"
+        )
+    }
+
+    val prismBackdropState = remember { PrismBackdropState() }
+    prismBackdropState.scrollParallaxState = animatedParallaxState
+    prismBackdropState.rootsPhaseState = rootsPhaseState
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(AmoledBlack)
-            .onSizeChanged { anchorTracker.rootWidthPx = it.width.toFloat() }
+            .onSizeChanged {
+                anchorTracker.rootWidthPx = it.width.toFloat()
+                prismBackdropState.rootWidthPx = it.width.toFloat()
+                prismBackdropState.rootHeightPx = it.height.toFloat()
+            }
     ) {
         val popupMetrics = remember(maxWidth, maxHeight) {
             PopupLayoutMetrics(maxWidth = maxWidth, maxHeight = maxHeight)
@@ -198,12 +229,11 @@ fun FireControlApp(
         CompositionLocalProvider(
             LocalHapticManager provides hapticManager,
             LocalPopupMetrics provides popupMetrics,
-            LocalReducedMotion provides reducedMotion
+            LocalReducedMotion provides reducedMotion,
+            LocalPrismBackdropState provides prismBackdropState
         ) {
-            // Pure AMOLED Black (#000000) with ONLY Moving Live Red (#FF1744) Roots
-            AmoledRedAtmosphereBackground(
-                scrollProgress = animatedParallax
-            )
+            // Pure AMOLED Black (#000000) with GPU Red Atmosphere Roots
+            AmoledRedAtmosphereBackground()
 
             Scaffold(
                 containerColor = Color.Transparent,

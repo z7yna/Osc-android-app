@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import com.example.data.MK6Memory
 import com.example.data.MSMemory
@@ -28,6 +29,7 @@ enum class HapticEvent {
     HISTORY_SELECTED
 }
 
+@Immutable
 data class FireControlUiState(
     val screenMode: ScreenMode = ScreenMode.INPUT,
     val activeField: ActiveField? = null,

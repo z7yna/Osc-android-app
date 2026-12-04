@@ -45,8 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.LocalVisualHapticState
-import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
@@ -111,7 +111,7 @@ fun CustomKeypad(
     val restingSpot = remember(traySize) {
         Offset(traySize.width * 0.5f, traySize.height * 0.12f)
     }
-    val animatedTrayTouch by animateOffsetAsState(
+    val animatedTrayTouchState = animateOffsetAsState(
         targetValue = trayPointer ?: restingSpot,
         animationSpec = if (reducedMotion) {
             tween(80)
@@ -123,7 +123,7 @@ fun CustomKeypad(
         },
         label = "KeypadTrayTouch"
     )
-    val trayGlow by animateFloatAsState(
+    val trayGlowState = animateFloatAsState(
         targetValue = if (isTrayTouched) 1f else 0f,
         animationSpec = if (reducedMotion) tween(80) else spring(stiffness = Spring.StiffnessMediumLow),
         label = "KeypadTrayGlow"
@@ -138,14 +138,15 @@ fun CustomKeypad(
         }
     }
 
-    val horizonPhase: Float
-    val liveDotPulse: Float
-    if (reducedMotion) {
-        horizonPhase = 0f
-        liveDotPulse = 0.85f
+    val isTrayShowing = isVisible && retainedField != null
+    val horizonPhaseState: State<Float>
+    val liveDotPulseState: State<Float>
+    if (!isTrayShowing || reducedMotion) {
+        horizonPhaseState = remember { mutableFloatStateOf(0f) }
+        liveDotPulseState = remember { mutableFloatStateOf(0.85f) }
     } else {
         val infiniteTransition = rememberInfiniteTransition(label = "KeypadOptics")
-        horizonPhase = infiniteTransition.animateFloat(
+        horizonPhaseState = infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = (2f * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -153,8 +154,8 @@ fun CustomKeypad(
                 repeatMode = RepeatMode.Restart
             ),
             label = "KeypadHorizon"
-        ).value
-        liveDotPulse = infiniteTransition.animateFloat(
+        )
+        liveDotPulseState = infiniteTransition.animateFloat(
             initialValue = 0.45f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(
@@ -162,7 +163,7 @@ fun CustomKeypad(
                 repeatMode = RepeatMode.Reverse
             ),
             label = "KeypadLiveDot"
-        ).value
+        )
     }
 
     AnimatedVisibility(
@@ -242,6 +243,9 @@ fun CustomKeypad(
                     val w = size.width
                     val h = size.height
                     if (w <= 1f || h <= 1f) return@drawBehind
+                    val animatedTrayTouch = animatedTrayTouchState.value
+                    val trayGlow = trayGlowState.value
+                    val horizonPhase = horizonPhaseState.value
 
                     val trayRadius = (w * 0.68f).coerceAtLeast(1f)
                     drawCircle(
@@ -263,6 +267,20 @@ fun CustomKeypad(
                     val glintHalf = (w * 0.45f).coerceAtLeast(1f)
                     val inset = min(24.dp.toPx(), w * 0.2f)
                     if (w - inset > inset + 1f) {
+                        // Subtle Prism chromatic dispersion rim under top lip
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    ChromaticCyanEdge.copy(alpha = 0.34f + 0.16f * trayGlow),
+                                    LiveRed.copy(alpha = 0.42f + 0.18f * trayGlow),
+                                    Color.Transparent
+                                )
+                            ),
+                            start = Offset(inset, 2.5.dp.toPx()),
+                            end = Offset(max(w - inset, inset + 1f), 2.5.dp.toPx()),
+                            strokeWidth = 1.1.dp.toPx()
+                        )
                         drawLine(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(
@@ -380,7 +398,9 @@ fun CustomKeypad(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(LiveRed.copy(alpha = liveDotPulse))
+                                .drawBehind {
+                                    drawCircle(color = LiveRed.copy(alpha = liveDotPulseState.value))
+                                }
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -415,7 +435,7 @@ fun CustomKeypad(
                             onClick = onPreviousField
                         ) {
                             val vh = LocalVisualHapticState.current
-                            val arrowOffset by animateFloatAsState(
+                            val arrowOffsetState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -2.2f else 0f,
                                 animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
                                 label = "PrevFieldNudge"
@@ -430,7 +450,7 @@ fun CustomKeypad(
                                         val s = vh?.iconScale ?: 1f
                                         scaleX = s
                                         scaleY = s
-                                        translationY = arrowOffset.dp.toPx()
+                                        translationY = arrowOffsetState.value.dp.toPx()
                                     }
                             )
                         }
@@ -442,7 +462,7 @@ fun CustomKeypad(
                             onClick = onNextField
                         ) {
                             val vh = LocalVisualHapticState.current
-                            val arrowOffset by animateFloatAsState(
+                            val arrowOffsetState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) 2.2f else 0f,
                                 animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
                                 label = "NextFieldNudge"
@@ -457,7 +477,7 @@ fun CustomKeypad(
                                         val s = vh?.iconScale ?: 1f
                                         scaleX = s
                                         scaleY = s
-                                        translationY = arrowOffset.dp.toPx()
+                                        translationY = arrowOffsetState.value.dp.toPx()
                                     }
                             )
                         }
@@ -584,18 +604,16 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
     val metrics = LocalPopupMetrics.current
     val visualState = rememberVisualHapticState(
         pressedScale = 0.91f,
-        pressedIconScale = 0.85f
+        pressedIconScale = 0.85f,
+        jumpHeightDp = 2.8f,
+        jumpExpandScale = 1.032f
     )
-    val glow = visualState.animatedHighlightFactor()
     val shape = RoundedCornerShape(999.dp)
 
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .testTag("keypad_done")
             .clip(shape)
             .liquidGlassClickable(
@@ -612,9 +630,9 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
             modifier = Modifier
                 .heightIn(min = 36.dp)
                 .shadow(
-                    elevation = if (visualState.isPressedState) 4.dp else 12.dp,
+                    elevation = 10.dp,
                     shape = shape,
-                    spotColor = LiveRed.copy(alpha = 0.75f)
+                    spotColor = LiveRed.copy(alpha = 0.72f)
                 )
                 .clip(shape)
                 .background(
@@ -624,14 +642,16 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                 )
                 .drawBehind {
                     val w = size.width
-                    if (w <= 1f || size.height <= 1f) return@drawBehind
+                    val h = size.height
+                    if (w <= 1f || h <= 1f) return@drawBehind
+                    val glow = visualState.highlightFactor
                     val inset = min(10.dp.toPx(), w * 0.25f)
                     if (w - inset > inset + 1f) {
                         drawLine(
                             brush = Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    HighlightWhite.copy(alpha = 0.7f + 0.25f * glow),
+                                    HighlightWhite.copy(alpha = (0.7f + 0.25f * glow).coerceIn(0f, 1f)),
                                     Color.Transparent
                                 )
                             ),
@@ -640,14 +660,18 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                             strokeWidth = (1f + 0.4f * glow).dp.toPx()
                         )
                     }
+                    val radius = CornerRadius(h / 2f, h / 2f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                HighlightWhite.copy(alpha = (0.65f + 0.30f * glow).coerceIn(0f, 1f)),
+                                LiveRed
+                            )
+                        ),
+                        cornerRadius = radius,
+                        style = Stroke(width = (1f + 0.35f * glow).dp.toPx())
+                    )
                 }
-                .border(
-                    width = (1f + 0.35f * glow).dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(HighlightWhite.copy(alpha = 0.65f + 0.30f * glow), LiveRed)
-                    ),
-                    shape = shape
-                )
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
                     cornerRadius = 999.dp,
@@ -694,6 +718,8 @@ private fun LiquidNumKey(
     val visualState = rememberVisualHapticState(
         pressedScale = 0.90f,
         pressedIconScale = 0.87f,
+        jumpHeightDp = 2.6f,
+        jumpExpandScale = 1.032f,
         enabled = enabled
     )
     val enabledFactorRaw by animateFloatAsState(
@@ -702,16 +728,6 @@ private fun LiquidNumKey(
         label = "KeyEnabledFactor"
     )
     val enabledFactor = enabledFactorRaw.coerceIn(0f, 1f)
-    val glow = visualState.animatedHighlightFactor(enabled)
-    val animatedElevation by animateDpAsState(
-        targetValue = when {
-            !enabled -> 0.dp
-            visualState.isPressedState -> 2.dp
-            else -> 6.dp
-        },
-        animationSpec = if (reducedMotion) tween(80) else OscMotion.dpSpring(),
-        label = "KeyElevation"
-    )
 
     val shape = RoundedCornerShape(14.dp)
     val textColor = androidx.compose.ui.graphics.lerp(
@@ -722,15 +738,12 @@ private fun LiquidNumKey(
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .shadow(
-                elevation = animatedElevation,
+                elevation = if (enabled) 6.dp else 0.dp,
                 shape = shape,
                 ambientColor = AmoledBlack,
-                spotColor = if (isAction) LiveRed.copy(alpha = 0.48f * enabledFactor) else AmoledBlack
+                spotColor = if (isAction) LiveRed.copy(alpha = 0.45f * enabledFactor) else AmoledBlack
             )
             .clip(shape)
             .background(
@@ -755,12 +768,13 @@ private fun LiquidNumKey(
                 val h = size.height
                 if (w <= 1f || h <= 1f) return@drawBehind
                 val r = 14.dp.toPx()
+                val glow = if (enabled) visualState.highlightFactor else 0f
 
                 if (enabledFactor > 0.02f) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                HighlightWhite.copy(alpha = (0.16f + 0.18f * glow) * enabledFactor),
+                                HighlightWhite.copy(alpha = ((0.16f + 0.18f * glow) * enabledFactor).coerceIn(0f, 1f)),
                                 HighlightWhite.copy(alpha = 0.03f * enabledFactor),
                                 Color.Transparent
                             ),
@@ -785,8 +799,8 @@ private fun LiquidNumKey(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    (if (isAction) LiveRed else HighlightWhite).copy(alpha = 0.36f * glow),
-                                    LiveRed.copy(alpha = 0.18f * glow),
+                                    (if (isAction) LiveRed else HighlightWhite).copy(alpha = (0.36f * glow).coerceIn(0f, 1f)),
+                                    LiveRed.copy(alpha = (0.18f * glow).coerceIn(0f, 1f)),
                                     Color.Transparent
                                 ),
                                 center = Offset(w * 0.5f, h * 0.45f),
@@ -803,7 +817,7 @@ private fun LiquidNumKey(
                             brush = Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    HighlightWhite.copy(alpha = 0.55f + 0.38f * glow),
+                                    HighlightWhite.copy(alpha = (0.55f + 0.35f * glow).coerceIn(0f, 1f)),
                                     Color.Transparent
                                 )
                             ),
@@ -817,15 +831,15 @@ private fun LiquidNumKey(
                         brush = Brush.linearGradient(
                             colors = if (isAction) {
                                 listOf(
-                                    HighlightWhite.copy(alpha = 0.45f + 0.32f * glow),
+                                    HighlightWhite.copy(alpha = (0.45f + 0.32f * glow).coerceIn(0f, 1f)),
                                     LiveRed.copy(alpha = 0.78f),
                                     DeepRed
                                 )
                             } else {
                                 listOf(
-                                    HighlightWhite.copy(alpha = 0.38f + 0.34f * glow),
-                                    ChromaticCyanEdge.copy(alpha = 0.22f + 0.15f * glow),
-                                    Crimson.copy(alpha = 0.30f + 0.38f * glow)
+                                    HighlightWhite.copy(alpha = (0.38f + 0.34f * glow).coerceIn(0f, 1f)),
+                                    ChromaticCyanEdge.copy(alpha = (0.24f + 0.16f * glow).coerceIn(0f, 1f)),
+                                    Crimson.copy(alpha = (0.30f + 0.36f * glow).coerceIn(0f, 1f))
                                 )
                             }
                         ),
@@ -875,10 +889,11 @@ private fun LiquidIconKey(
 ) {
     val visualState = rememberVisualHapticState(
         pressedScale = 0.90f,
-        pressedIconScale = 0.84f
+        pressedIconScale = 0.84f,
+        jumpHeightDp = 2.6f,
+        jumpExpandScale = 1.032f
     )
-    val glow = visualState.animatedHighlightFactor()
-    val backspaceNudge by animateFloatAsState(
+    val backspaceNudgeState = animateFloatAsState(
         targetValue = if (visualState.isPressedState && !visualState.reducedMotion) -3.0f else 0f,
         animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessHigh),
         label = "BackspaceNudge"
@@ -887,12 +902,9 @@ private fun LiquidIconKey(
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .shadow(
-                elevation = if (visualState.isPressedState) 2.dp else 6.dp,
+                elevation = 6.dp,
                 shape = shape,
                 spotColor = LiveRed.copy(alpha = 0.45f)
             )
@@ -908,26 +920,37 @@ private fun LiquidIconKey(
             )
             .drawBehind {
                 val w = size.width
-                if (w <= 1f || size.height <= 1f) return@drawBehind
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@drawBehind
+                val glow = visualState.highlightFactor
                 val inset = min(10.dp.toPx(), w * 0.25f)
                 if (w - inset > inset + 1f) {
                     drawLine(
                         brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.55f + 0.35f * glow), Color.Transparent)
+                            listOf(
+                                Color.Transparent,
+                                HighlightWhite.copy(alpha = (0.55f + 0.35f * glow).coerceIn(0f, 1f)),
+                                Color.Transparent
+                            )
                         ),
                         start = Offset(inset, 1.dp.toPx()),
                         end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
                         strokeWidth = 1.dp.toPx()
                     )
                 }
+                val r = 14.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            HighlightWhite.copy(alpha = (0.45f + 0.32f * glow).coerceIn(0f, 1f)),
+                            ChromaticCyanEdge.copy(alpha = 0.18f),
+                            LiveRed.copy(alpha = 0.75f)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = (0.9f + 0.35f * glow).dp.toPx())
+                )
             }
-            .border(
-                width = (0.9f + 0.35f * glow).dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(HighlightWhite.copy(alpha = 0.45f + 0.32f * glow), LiveRed.copy(alpha = 0.75f))
-                ),
-                shape = shape
-            )
             .liquidGlassPulseOverlay(
                 visualState = visualState,
                 cornerRadius = 14.dp,
@@ -952,7 +975,7 @@ private fun LiquidIconKey(
                 .graphicsLayer {
                     scaleX = visualState.iconScale
                     scaleY = visualState.iconScale
-                    translationX = backspaceNudge.dp.toPx()
+                    translationX = backspaceNudgeState.value.dp.toPx()
                 }
         )
     }
@@ -966,18 +989,16 @@ private fun LiquidKeySmall(
 ) {
     val visualState = rememberVisualHapticState(
         pressedScale = 0.90f,
-        pressedIconScale = 0.85f
+        pressedIconScale = 0.85f,
+        jumpHeightDp = 2.6f,
+        jumpExpandScale = 1.034f
     )
-    val glow = visualState.animatedHighlightFactor()
     val shape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .graphicsLayer {
-                scaleX = visualState.containerScale
-                scaleY = visualState.containerScale
-            }
+            .liquidGlassJumpTransform(visualState)
             .clip(shape)
             .liquidGlassClickable(
                 interactionSource = visualState.interactionSource,
@@ -994,16 +1015,21 @@ private fun LiquidKeySmall(
                 .size(36.dp)
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(Color(0xD91A1A22), Color(0xEE09090D))))
-                .border(
-                    width = (0.9f + 0.3f * glow).dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            HighlightWhite.copy(alpha = 0.42f + 0.35f * glow),
-                            Crimson.copy(alpha = 0.45f + 0.35f * glow)
-                        )
-                    ),
-                    shape = shape
-                )
+                .drawBehind {
+                    val glow = visualState.highlightFactor
+                    val r = 12.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                HighlightWhite.copy(alpha = (0.42f + 0.35f * glow).coerceIn(0f, 1f)),
+                                ChromaticCyanEdge.copy(alpha = 0.22f),
+                                Crimson.copy(alpha = (0.45f + 0.35f * glow).coerceIn(0f, 1f))
+                            )
+                        ),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = (0.9f + 0.3f * glow).dp.toPx())
+                    )
+                }
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
                     cornerRadius = 12.dp,

@@ -1,32 +1,35 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.CannonOriginVariant
 import com.example.domain.SfcTerminal
 import com.example.ui.theme.*
+import kotlin.math.min
 
 @Composable
 fun LedMatrixDisplay(
@@ -42,8 +45,9 @@ fun LedMatrixDisplay(
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
-            .oscAnimateContentSize(reducedMotion),
-        borderColor = if (isValid) Crimson else LiveRed
+            .testTag("binary_punch_card_panel"),
+        borderColor = if (isValid) Crimson else LiveRed,
+        isHighlighted = true
     ) {
         Row(
             modifier = Modifier
@@ -58,15 +62,28 @@ fun LedMatrixDisplay(
                 label = "MatrixTitleTransition",
                 modifier = Modifier.weight(1f)
             ) { isSfcTitle ->
-                Text(
-                    text = if (isSfcTitle) {
-                        "SFC DUAL-CHANNEL TERMINAL"
-                    } else {
-                        "BINARY PUNCH-CARD MATRIX (5×13)"
-                    },
-                    style = OscTextStyles.SectionTitle,
-                    color = HighlightWhite
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (isSfcTitle) {
+                            "SFC DUAL-CHANNEL TERMINAL"
+                        } else {
+                            "BINARY PUNCH-CARD MATRIX (5×13)"
+                        },
+                        style = OscTextStyles.SectionTitle,
+                        color = HighlightWhite
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isSfcTitle) {
+                            "PRIMARY CANNON CHANNEL SWITCHES"
+                        } else {
+                            "PRIMARY PUNCH-CARD RELAY CONFIGURATION"
+                        },
+                        style = OscTextStyles.MicroLabel,
+                        fontSize = 8.5.sp,
+                        color = LiveRed
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             StatusBadge(isValid = isValid)
@@ -87,19 +104,33 @@ fun LedMatrixDisplay(
     }
 }
 
+private val MK6_COLUMN_COLORS = listOf(
+    ColBlueDark, ColBlueDark, ColBlueDark,
+    ColBlueLight,
+    ColGreen, ColGreen,
+    ColYellow,
+    ColOrange, ColOrange, ColOrange,
+    ColRed,
+    ColBrown, ColBrown
+)
+
+private val MK6_ROW_COLORS = listOf(Row1, Row2, Row3, Row4, Row5)
+
+/**
+ * Single-Canvas GPU-friendly 5x13 LED Matrix renderer.
+ * Eliminates 65 individual RenderNode shadow casters, 65 clip layers, and 65 animateFloatAsState loops.
+ */
 @Composable
 private fun Mk6GridDisplay(binaryGrid: List<List<Int>>) {
-    val columnColors = listOf(
-        ColBlueDark, ColBlueDark, ColBlueDark,
-        ColBlueLight,
-        ColGreen, ColGreen,
-        ColYellow,
-        ColOrange, ColOrange, ColOrange,
-        ColRed,
-        ColBrown, ColBrown
-    )
-
-    val rowColors = listOf(Row1, Row2, Row3, Row4, Row5)
+    val reducedMotion = LocalReducedMotion.current
+    val revealAnim = remember(binaryGrid) { Animatable(if (reducedMotion) 1f else 0.15f) }
+    LaunchedEffect(binaryGrid, reducedMotion) {
+        if (reducedMotion) {
+            revealAnim.snapTo(1f)
+        } else {
+            revealAnim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -110,85 +141,103 @@ private fun Mk6GridDisplay(binaryGrid: List<List<Int>>) {
                     listOf(Color(0xF0030305), Color(0xFA060609))
                 )
             )
-            .border(0.9.dp, Color(0x24FFFFFF), RoundedCornerShape(14.dp))
+            .border(0.9.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
             .padding(10.dp)
     ) {
-        // Fit 13 bulbs + 2 row bars + gaps safely within narrow floating windows
         val bulbSize = ((maxWidth - 20.dp) / 17.5f).coerceIn(8.dp, 16.dp)
-        val headerBarWidth = (bulbSize * 0.78f).coerceIn(6.dp, 12.dp)
-        val rowBarWidth = (bulbSize * 0.65f).coerceIn(5.dp, 10.dp)
+        val headerBarHeight = 5.dp
+        val rowGap = 5.dp
+        val totalRows = binaryGrid.size.coerceAtLeast(5)
+        val canvasHeight: Dp = headerBarHeight * 2 + 12.dp + bulbSize * totalRows + rowGap * (totalRows - 1)
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(canvasHeight)
         ) {
-            // Top Header Colors
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.size(rowBarWidth).background(rowColors[0], RoundedCornerShape(2.dp)))
-                columnColors.forEach { colColor ->
-                    Box(modifier = Modifier.size(headerBarWidth, 5.dp).background(colColor, RoundedCornerShape(2.dp)))
-                }
-                Box(modifier = Modifier.size(rowBarWidth).background(rowColors[0], RoundedCornerShape(2.dp)))
+            val w = size.width
+            if (w <= 4f) return@Canvas
+            val reveal = revealAnim.value.coerceIn(0f, 1f)
+            val bulbPx = bulbSize.toPx()
+            val bulbR = bulbPx * 0.5f
+            val headerW = (bulbPx * 0.78f).coerceIn(6.dp.toPx(), 12.dp.toPx())
+            val headerH = headerBarHeight.toPx()
+            val rowBarW = (bulbPx * 0.65f).coerceIn(5.dp.toPx(), 10.dp.toPx())
+            val gapPx = rowGap.toPx()
+            val barCorner = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+
+            // 15 slots across width: [rowBar] + 13 columns + [rowBar]
+            val slotCount = 15
+            val stepX = (w - rowBarW) / (slotCount - 1).toFloat()
+
+            fun colCenterX(colIdx: Int): Float = rowBarW * 0.5f + stepX * (colIdx + 1)
+
+            // Top Header Color Bars
+            drawRoundRect(MK6_ROW_COLORS[0], Offset.Zero, Size(rowBarW, rowBarW), barCorner)
+            for (c in MK6_COLUMN_COLORS.indices) {
+                val cx = colCenterX(c)
+                drawRoundRect(
+                    color = MK6_COLUMN_COLORS[c],
+                    topLeft = Offset(cx - headerW * 0.5f, (rowBarW - headerH) * 0.5f),
+                    size = Size(headerW, headerH),
+                    cornerRadius = barCorner
+                )
             }
+            drawRoundRect(MK6_ROW_COLORS[0], Offset(w - rowBarW, 0f), Size(rowBarW, rowBarW), barCorner)
 
-            Spacer(modifier = Modifier.height(6.dp))
+            var yCursor = maxOf(rowBarW, headerH) + 6.dp.toPx()
 
-            // Matrix Rows
+            // 5x13 Matrix Bulbs drawn in one batched Canvas pass
             binaryGrid.forEachIndexed { rowIdx, row ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.5.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(rowBarWidth, bulbSize)
-                            .background(rowColors.getOrElse(rowIdx) { Row1 }, RoundedCornerShape(2.dp))
-                    )
+                val rowColor = MK6_ROW_COLORS.getOrElse(rowIdx) { Row1 }
+                drawRoundRect(rowColor, Offset(0f, yCursor), Size(rowBarW, bulbPx), barCorner)
 
-                    row.forEach { value ->
-                        LedBulb(
-                            isOn = value == 1,
-                            activeColor = LedRedOn,
-                            inactiveColor = LedRedOff,
-                            bulbSize = bulbSize
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(rowBarWidth, bulbSize)
-                            .background(rowColors.getOrElse(rowIdx) { Row1 }, RoundedCornerShape(2.dp))
+                row.forEachIndexed { colIdx, bit ->
+                    val cx = colCenterX(colIdx)
+                    val cy = yCursor + bulbR
+                    drawBatchedLedBulb(
+                        center = Offset(cx, cy),
+                        radius = bulbR,
+                        onProgress = if (bit == 1) reveal else 0f,
+                        activeColor = LedRedOn,
+                        inactiveColor = LedRedOff
                     )
                 }
+
+                drawRoundRect(rowColor, Offset(w - rowBarW, yCursor), Size(rowBarW, bulbPx), barCorner)
+                yCursor += bulbPx + gapPx
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            yCursor += 6.dp.toPx() - gapPx
 
-            // Bottom Header Colors
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.size(rowBarWidth).background(rowColors[4], RoundedCornerShape(2.dp)))
-                columnColors.forEach { colColor ->
-                    Box(modifier = Modifier.size(headerBarWidth, 5.dp).background(colColor, RoundedCornerShape(2.dp)))
-                }
-                Box(modifier = Modifier.size(rowBarWidth).background(rowColors[4], RoundedCornerShape(2.dp)))
+            // Bottom Header Color Bars
+            drawRoundRect(MK6_ROW_COLORS[4], Offset(0f, yCursor), Size(rowBarW, rowBarW), barCorner)
+            for (c in MK6_COLUMN_COLORS.indices) {
+                val cx = colCenterX(c)
+                drawRoundRect(
+                    color = MK6_COLUMN_COLORS[c],
+                    topLeft = Offset(cx - headerW * 0.5f, yCursor + (rowBarW - headerH) * 0.5f),
+                    size = Size(headerW, headerH),
+                    cornerRadius = barCorner
+                )
             }
+            drawRoundRect(MK6_ROW_COLORS[4], Offset(w - rowBarW, yCursor), Size(rowBarW, rowBarW), barCorner)
         }
     }
 }
 
 @Composable
 private fun SfcTerminalDisplay(sfcTerminal: SfcTerminal) {
+    val reducedMotion = LocalReducedMotion.current
+    val revealAnim = remember(sfcTerminal) { Animatable(if (reducedMotion) 1f else 0.15f) }
+    LaunchedEffect(sfcTerminal, reducedMotion) {
+        if (reducedMotion) {
+            revealAnim.snapTo(1f)
+        } else {
+            revealAnim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -198,13 +247,13 @@ private fun SfcTerminalDisplay(sfcTerminal: SfcTerminal) {
                     listOf(Color(0xF0030305), Color(0xFA060609))
                 )
             )
-            .border(0.9.dp, Color(0x24FFFFFF), RoundedCornerShape(14.dp))
+            .border(0.9.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
             .padding(12.dp)
     ) {
         val bulbSize = ((maxWidth - 16.dp) / 18.5f).coerceIn(8.dp, 16.dp)
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Orange Channel
+            // Orange Channel Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -225,23 +274,17 @@ private fun SfcTerminalDisplay(sfcTerminal: SfcTerminal) {
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                sfcTerminal.orangeBits.forEach { bit ->
-                    LedBulb(
-                        isOn = bit == 1,
-                        activeColor = LedOrangeOn,
-                        inactiveColor = Color(0xFF1A1006),
-                        bulbSize = bulbSize
-                    )
-                }
-            }
+            SfcChannelBitRowCanvas(
+                bits = sfcTerminal.orangeBits,
+                activeColor = LedOrangeOn,
+                inactiveColor = Color(0xFF1A1006),
+                bulbSize = bulbSize,
+                revealProgress = revealAnim
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Blue Channel
+            // Blue Channel Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -262,78 +305,94 @@ private fun SfcTerminalDisplay(sfcTerminal: SfcTerminal) {
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                sfcTerminal.blueBits.forEach { bit ->
-                    LedBulb(
-                        isOn = bit == 1,
-                        activeColor = LedBlueOn,
-                        inactiveColor = Color(0xFF08121E),
-                        bulbSize = bulbSize
-                    )
-                }
-            }
+            SfcChannelBitRowCanvas(
+                bits = sfcTerminal.blueBits,
+                activeColor = LedBlueOn,
+                inactiveColor = Color(0xFF08121E),
+                bulbSize = bulbSize,
+                revealProgress = revealAnim
+            )
         }
     }
 }
 
 @Composable
-private fun LedBulb(
-    isOn: Boolean,
+private fun SfcChannelBitRowCanvas(
+    bits: List<Int>,
     activeColor: Color,
     inactiveColor: Color,
-    bulbSize: Dp = 16.dp
+    bulbSize: Dp,
+    revealProgress: Animatable<Float, *>
 ) {
-    val reducedMotion = LocalReducedMotion.current
-    val onProgressRaw by animateFloatAsState(
-        targetValue = if (isOn) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(80)
-        } else {
-            androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 420f)
-        },
-        label = "LedBulbIllumination"
-    )
-    val onProgress = onProgressRaw.coerceIn(0f, 1f)
-    val coreColor = lerp(inactiveColor, HighlightWhite, onProgress)
-    val midColor = lerp(AmoledBlack, activeColor, onProgress)
-    val edgeColor = lerp(AmoledBlack, activeColor.copy(alpha = 0.85f), onProgress)
-    val rimColor = lerp(Color(0x26FFFFFF), HighlightWhite.copy(alpha = 0.82f), onProgress)
-
-    Box(
+    Canvas(
         modifier = Modifier
-            .size(bulbSize)
-            .shadow(
-                elevation = (8f * onProgress).dp,
-                shape = CircleShape,
-                spotColor = activeColor.copy(alpha = onProgress),
-                ambientColor = activeColor.copy(alpha = onProgress)
+            .fillMaxWidth()
+            .height(bulbSize)
+    ) {
+        val count = bits.size
+        if (count == 0 || size.width <= 2f) return@Canvas
+        val bulbPx = min(bulbSize.toPx(), size.height)
+        val r = bulbPx * 0.5f
+        val step = if (count > 1) (size.width - bulbPx) / (count - 1).toFloat() else 0f
+        val cy = size.height * 0.5f
+        val p = revealProgress.value.coerceIn(0f, 1f)
+
+        bits.forEachIndexed { idx, bit ->
+            val cx = r + step * idx
+            drawBatchedLedBulb(
+                center = Offset(cx, cy),
+                radius = r,
+                onProgress = if (bit == 1) p else 0f,
+                activeColor = activeColor,
+                inactiveColor = inactiveColor
             )
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    listOf(coreColor, midColor, edgeColor)
-                )
-            )
-            .border(
-                width = 0.9.dp,
-                color = rimColor,
-                shape = CircleShape
-            )
-            .drawBehind {
-                if (onProgress > 0.02f) {
-                    val specularRadius = (size.minDimension * (0.10f + 0.06f * onProgress)).coerceAtLeast(1f)
-                    drawCircle(
-                        color = HighlightWhite.copy(alpha = 0.9f * onProgress),
-                        radius = specularRadius,
-                        center = androidx.compose.ui.geometry.Offset(
-                            x = size.width * 0.34f,
-                            y = size.height * 0.34f
-                        )
-                    )
-                }
-            }
+        }
+    }
+}
+
+private fun DrawScope.drawBatchedLedBulb(
+    center: Offset,
+    radius: Float,
+    onProgress: Float,
+    activeColor: Color,
+    inactiveColor: Color
+) {
+    if (radius <= 0.5f) return
+
+    if (onProgress > 0.02f) {
+        // Soft luminous outer halo (replaces expensive RenderNode shadow layers!)
+        drawCircle(
+            color = activeColor.copy(alpha = 0.28f * onProgress),
+            radius = radius * 1.48f,
+            center = center
+        )
+        drawCircle(
+            color = lerp(AmoledBlack, activeColor, onProgress),
+            radius = radius,
+            center = center
+        )
+        drawCircle(
+            color = lerp(inactiveColor, HighlightWhite, onProgress * 0.85f),
+            radius = radius * 0.56f,
+            center = center
+        )
+        drawCircle(
+            color = HighlightWhite.copy(alpha = 0.90f * onProgress),
+            radius = (radius * 0.22f).coerceAtLeast(1f),
+            center = Offset(center.x - radius * 0.26f, center.y - radius * 0.26f)
+        )
+    } else {
+        drawCircle(
+            color = inactiveColor,
+            radius = radius,
+            center = center
+        )
+    }
+
+    drawCircle(
+        color = lerp(Color(0x26FFFFFF), HighlightWhite.copy(alpha = 0.80f), onProgress),
+        radius = (radius - 0.45.dp.toPx()).coerceAtLeast(0.5f),
+        center = center,
+        style = Stroke(width = 0.9.dp.toPx())
     )
 }

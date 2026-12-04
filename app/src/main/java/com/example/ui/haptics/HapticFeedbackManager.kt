@@ -5,14 +5,13 @@ import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -25,13 +24,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -40,6 +39,8 @@ import com.example.ui.theme.HighlightWhite
 import com.example.ui.theme.LiveRed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class HapticEventType {
@@ -175,7 +176,10 @@ fun rememberHapticFeedbackManager(): HapticFeedbackManager {
 }
 
 /**
- * Physical visual-haptic animation state for an interactive Liquid Glass surface & its icon.
+ * Physical visual-haptic press-and-jump animation state for an interactive Liquid Glass surface & icon.
+ *
+ * All motion properties are backed by [Animatable] and read strictly inside graphicsLayer/DrawScope
+ * so physical touch compression, upward jump, reflection surge, and settle trigger ZERO recompositions.
  */
 @Stable
 class VisualHapticState(
@@ -183,10 +187,14 @@ class VisualHapticState(
     private val scope: CoroutineScope,
     private val pressedScale: Float,
     private val pressedIconScale: Float,
+    private val jumpHeightDp: Float,
+    private val jumpExpandScale: Float,
     val reducedMotion: Boolean
 ) {
     private val scaleAnim = Animatable(1f)
+    private val jumpYAnim = Animatable(0f)
     private val iconScaleAnim = Animatable(1f)
+    private val highlightAnim = Animatable(0f)
     private val pulseAnim = Animatable(0f)
 
     var isPressedState by mutableStateOf(false)
@@ -194,69 +202,216 @@ class VisualHapticState(
     var longPressPulseTrigger by mutableIntStateOf(0)
         private set
 
-    private var scaleJob: Job? = null
-    private var iconJob: Job? = null
+    internal var longPressFiredInGesture: Boolean = false
+    private var jumpFiredForCurrentTouch: Boolean = false
+    private var motionJob: Job? = null
     private var pulseJob: Job? = null
 
     val containerScale: Float get() = scaleAnim.value
+    val containerTranslationYDp: Float get() = jumpYAnim.value
     val iconScale: Float get() = iconScaleAnim.value
+    val highlightFactor: Float get() = highlightAnim.value.coerceIn(0f, 1.25f)
     val longPressPulse: Float get() = pulseAnim.value
 
-    internal fun onPressChanged(pressed: Boolean) {
-        isPressedState = pressed
-        scaleJob?.cancel()
-        iconJob?.cancel()
+    internal fun onPressStart() {
+        isPressedState = true
+        longPressFiredInGesture = false
+        jumpFiredForCurrentTouch = false
+        motionJob?.cancel()
 
         if (reducedMotion) {
-            scaleJob = scope.launch { scaleAnim.snapTo(1f) }
-            iconJob = scope.launch { iconScaleAnim.snapTo(1f) }
+            motionJob = scope.launch {
+                scaleAnim.snapTo(1f)
+                jumpYAnim.snapTo(0f)
+                iconScaleAnim.snapTo(1f)
+                highlightAnim.animateTo(0.75f, tween(80))
+            }
             return
         }
 
-        if (pressed) {
-            scaleJob = scope.launch {
-                scaleAnim.animateTo(
-                    targetValue = pressedScale,
+        motionJob = scope.launch {
+            // Phase 1: Immediate tactile glass compression into the surface
+            coroutineScope {
+                launch {
+                    scaleAnim.animateTo(
+                        targetValue = pressedScale,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessHigh
+                        )
+                    )
+                }
+                launch {
+                    jumpYAnim.animateTo(
+                        targetValue = 1.15f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessHigh
+                        )
+                    )
+                }
+                launch {
+                    iconScaleAnim.animateTo(
+                        targetValue = pressedIconScale,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessHigh
+                        )
+                    )
+                }
+                launch {
+                    highlightAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
+                }
+            }
+
+            // Hold briefly at compressed depth before executing a single clean jump on held press
+            delay(92L)
+            if (isPressedState && !jumpFiredForCurrentTouch) {
+                jumpFiredForCurrentTouch = true
+                executeUpwardJump(settleToPoise = true)
+            }
+        }
+    }
+
+    internal fun onPressRelease(cancelled: Boolean) {
+        isPressedState = false
+        longPressFiredInGesture = false
+        motionJob?.cancel()
+
+        if (reducedMotion) {
+            motionJob = scope.launch {
+                scaleAnim.snapTo(1f)
+                jumpYAnim.snapTo(0f)
+                iconScaleAnim.snapTo(1f)
+                highlightAnim.animateTo(0f, tween(90))
+            }
+            return
+        }
+
+        if (cancelled) {
+            jumpFiredForCurrentTouch = false
+            motionJob = scope.launch {
+                settleBackToRest()
+            }
+            return
+        }
+
+        motionJob = scope.launch {
+            if (!jumpFiredForCurrentTouch) {
+                // Short tap released before 92ms hold: deliver crisp compress->upward jump->settle!
+                jumpFiredForCurrentTouch = true
+                executeUpwardJump(settleToPoise = false)
+            } else {
+                // Already jumped once during hold/long-press: settle smoothly back to origin
+                settleBackToRest()
+            }
+        }
+    }
+
+    private suspend fun executeUpwardJump(settleToPoise: Boolean) {
+        coroutineScope {
+            launch {
+                jumpYAnim.animateTo(
+                    targetValue = -jumpHeightDp,
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessHigh
+                        dampingRatio = 0.62f,
+                        stiffness = 580f
                     )
                 )
             }
-            iconJob = scope.launch {
+            launch {
+                scaleAnim.animateTo(
+                    targetValue = jumpExpandScale,
+                    animationSpec = spring(
+                        dampingRatio = 0.60f,
+                        stiffness = 560f
+                    )
+                )
+            }
+            launch {
                 iconScaleAnim.animateTo(
-                    targetValue = pressedIconScale,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessHigh
-                    )
-                )
-            }
-        } else {
-            // Subtle physical rebound on release without cartoon overshoot
-            scaleJob = scope.launch {
-                scaleAnim.animateTo(
-                    targetValue = 1f,
+                    targetValue = 1f + (jumpExpandScale - 1f) * 2.1f,
                     animationSpec = spring(
                         dampingRatio = 0.56f,
-                        stiffness = Spring.StiffnessMedium
+                        stiffness = 580f
                     )
                 )
             }
-            iconJob = scope.launch {
+            launch {
+                highlightAnim.animateTo(
+                    targetValue = 1.15f,
+                    animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+
+        if (settleToPoise && isPressedState) {
+            coroutineScope {
+                launch {
+                    jumpYAnim.animateTo(-jumpHeightDp * 0.38f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                }
+                launch {
+                    scaleAnim.animateTo(1.008f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                }
+                launch {
+                    iconScaleAnim.animateTo(1.015f, spring(dampingRatio = 0.78f, stiffness = 380f))
+                }
+                launch {
+                    highlightAnim.animateTo(0.82f, tween(140, easing = FastOutSlowInEasing))
+                }
+            }
+        } else {
+            settleBackToRest()
+        }
+    }
+
+    private suspend fun settleBackToRest() {
+        coroutineScope {
+            launch {
+                jumpYAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 400f
+                    )
+                )
+            }
+            launch {
+                scaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.68f,
+                        stiffness = 410f
+                    )
+                )
+            }
+            launch {
                 iconScaleAnim.animateTo(
                     targetValue = 1f,
                     animationSpec = spring(
-                        dampingRatio = 0.50f,
-                        stiffness = Spring.StiffnessMedium
+                        dampingRatio = 0.62f,
+                        stiffness = 430f
                     )
+                )
+            }
+            launch {
+                highlightAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
                 )
             }
         }
     }
 
     /**
-     * Triggers ONE crisp visual glass pulse + brief expand-and-settle when long-press is recognized.
+     * Triggers ONE crisp visual glass pulse + subtle icon expand when long-press is recognized,
+     * never repeating the jump while held.
      */
     fun triggerVisualPulse() {
         longPressPulseTrigger++
@@ -271,25 +426,6 @@ class VisualHapticState(
             )
             pulseAnim.snapTo(0f)
         }
-
-        // Brief tactile optical expand on icon + surface during long press recognition
-        iconJob?.cancel()
-        iconJob = scope.launch {
-            iconScaleAnim.animateTo(
-                targetValue = 1.14f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-            iconScaleAnim.animateTo(
-                targetValue = if (isPressedState) pressedIconScale else 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.56f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
     }
 
     fun resetPulseState() {
@@ -302,8 +438,10 @@ class VisualHapticState(
 
 @Composable
 fun rememberVisualHapticState(
-    pressedScale: Float = 0.955f,
-    pressedIconScale: Float = 0.88f,
+    pressedScale: Float = 0.945f,
+    pressedIconScale: Float = 0.87f,
+    jumpHeightDp: Float = 3.2f,
+    jumpExpandScale: Float = 1.028f,
     enabled: Boolean = true
 ): VisualHapticState {
     val manager = rememberHapticFeedbackManager()
@@ -311,23 +449,44 @@ fun rememberVisualHapticState(
     val scope = rememberCoroutineScope()
     val reducedMotion = remember(manager) { manager.isReducedMotionEnabled() }
 
-    val state = remember(interactionSource, scope, pressedScale, pressedIconScale, reducedMotion) {
+    val state = remember(
+        interactionSource,
+        scope,
+        pressedScale,
+        pressedIconScale,
+        jumpHeightDp,
+        jumpExpandScale,
+        reducedMotion
+    ) {
         VisualHapticState(
             interactionSource = interactionSource,
             scope = scope,
             pressedScale = pressedScale,
             pressedIconScale = pressedIconScale,
+            jumpHeightDp = jumpHeightDp,
+            jumpExpandScale = jumpExpandScale,
             reducedMotion = reducedMotion
         )
     }
 
-    val isPressed by interactionSource.collectIsPressedAsState()
-    LaunchedEffect(isPressed, enabled) {
-        state.onPressChanged(isPressed && enabled)
-        if (!isPressed) {
-            // Ensure interaction state resets cleanly when finger lifts or cancels
-            if (state.longPressPulse >= 1f) {
-                state.resetPulseState()
+    LaunchedEffect(interactionSource, enabled) {
+        if (!enabled) {
+            state.onPressRelease(cancelled = true)
+            return@LaunchedEffect
+        }
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> state.onPressStart()
+                is PressInteraction.Release -> {
+                    state.onPressRelease(cancelled = false)
+                    if (state.longPressPulse >= 1f) {
+                        state.resetPulseState()
+                    }
+                }
+                is PressInteraction.Cancel -> {
+                    state.onPressRelease(cancelled = true)
+                    state.resetPulseState()
+                }
             }
         }
     }
@@ -335,21 +494,22 @@ fun rememberVisualHapticState(
     return state
 }
 
-@Composable
+/**
+ * Returns the animated highlight factor without forcing new Compose state allocations;
+ * prefer reading [VisualHapticState.highlightFactor] directly inside DrawScope where possible.
+ */
 fun VisualHapticState.animatedHighlightFactor(enabled: Boolean = true): Float {
-    val factor by animateFloatAsState(
-        targetValue = if (isPressedState && enabled) 1f else 0f,
-        animationSpec = if (reducedMotion) {
-            tween(90)
-        } else {
-            spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium
-            )
-        },
-        label = "VisualHapticHighlight"
-    )
-    return factor
+    return if (enabled) highlightFactor else 0f
+}
+
+/**
+ * Applies physical press compression, upward jump translationY, and expansion scale on a single GPU layer
+ * with zero recomposition per frame.
+ */
+fun Modifier.liquidGlassJumpTransform(visualState: VisualHapticState): Modifier = this.graphicsLayer {
+    scaleX = visualState.containerScale
+    scaleY = visualState.containerScale
+    translationY = visualState.containerTranslationYDp.dp.toPx()
 }
 
 /**
@@ -391,13 +551,10 @@ fun Modifier.liquidGlassPulseOverlay(
 
 /**
  * Unified clickable + single long-press gesture modifier for Liquid Glass controls (visual feedback only).
- *
- * - Touch-down drives [VisualHapticState] spring scale + highlight shift via [interactionSource].
- * - Short tap fires [onClick] and records visual event telemetry once.
- * - Long-press fires ONE [VisualHapticState.triggerVisualPulse] + optional [onLongClick] when recognized,
- *   never repeating while held, and resets on release or cancellation.
+ * Avoids Modifier.composed overhead and duplicate interaction collectors.
  */
 @OptIn(ExperimentalFoundationApi::class)
+@Composable
 fun Modifier.liquidGlassClickable(
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource,
@@ -407,34 +564,36 @@ fun Modifier.liquidGlassClickable(
     visualState: VisualHapticState? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
-): Modifier = composed {
+): Modifier {
     val hapticManager = rememberHapticFeedbackManager()
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
-    val isPressed by interactionSource.collectIsPressedAsState()
-    var longPressFiredInGesture by remember { mutableStateOf(false) }
+    val fallbackGuard = remember { booleanArrayOf(false) }
 
-    LaunchedEffect(isPressed) {
-        if (!isPressed) {
-            longPressFiredInGesture = false
-        }
-    }
-
-    this.combinedClickable(
+    return this.combinedClickable(
         enabled = enabled,
         interactionSource = interactionSource,
         indication = indication,
         role = role,
         onLongClick = {
-            if (!longPressFiredInGesture) {
-                longPressFiredInGesture = true
+            val alreadyFired = visualState?.longPressFiredInGesture ?: fallbackGuard[0]
+            if (!alreadyFired) {
+                if (visualState != null) {
+                    visualState.longPressFiredInGesture = true
+                } else {
+                    fallbackGuard[0] = true
+                }
                 hapticManager.performLongPress()
                 visualState?.triggerVisualPulse()
                 currentOnLongClick?.invoke()
             }
         },
         onClick = {
-            longPressFiredInGesture = false
+            if (visualState != null) {
+                visualState.longPressFiredInGesture = false
+            } else {
+                fallbackGuard[0] = false
+            }
             when (tapHapticType) {
                 HapticEventType.TAP -> hapticManager.performTap()
                 HapticEventType.SELECTION -> hapticManager.performSelection()

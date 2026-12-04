@@ -292,7 +292,7 @@ class ExampleRobolectricTest {
         assertEquals(1f, state!!.containerScale, 0.001f)
         assertEquals(1f, state.iconScale, 0.001f)
 
-        // Touch down & hold briefly (under long-press timeout) -> container and icon compress visually
+        // Touch down & hold briefly (under 92ms hold threshold) -> container compresses visually into surface
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
             down(center)
@@ -300,12 +300,23 @@ class ExampleRobolectricTest {
         composeRule.mainClock.advanceTimeBy(80L)
         assertTrue("Button should report pressed visual state on touch-down", state.isPressedState)
         assertTrue("Container should compress smoothly on touch-down", state.containerScale < 0.99f)
+        assertTrue("Container should press slightly down into surface", state.containerTranslationYDp > 0.1f)
         assertTrue("Icon should compress smoothly on touch-down", state.iconScale < 0.99f)
 
-        // Release -> click triggers once, scales rebound back to 1.0f
+        // Release -> click triggers once, upward jump peaks negatively in Y + expands, then rebounds to rest
         composeRule.onNodeWithTag("test_haptic_btn").performTouchInput {
             up()
         }
+        var minObservedY = 0f
+        var maxObservedScale = 1f
+        for (i in 0 until 20) {
+            composeRule.mainClock.advanceTimeBy(16L)
+            if (state.containerTranslationYDp < minObservedY) minObservedY = state.containerTranslationYDp
+            if (state.containerScale > maxObservedScale) maxObservedScale = state.containerScale
+        }
+        assertTrue("Short tap should produce upward jump (minY=$minObservedY dp)", minObservedY < -0.5f)
+        assertTrue("Upward jump should expand scale smoothly (maxScale=$maxObservedScale)", maxObservedScale > 1.005f)
+
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
         assertEquals(1, clickCount)
@@ -313,6 +324,7 @@ class ExampleRobolectricTest {
         assertEquals(0, uiManager.longPressCount)
         assertFalse(state.isPressedState)
         assertEquals(1f, state.containerScale, 0.01f)
+        assertEquals(0f, state.containerTranslationYDp, 0.05f)
         assertEquals(1f, state.iconScale, 0.01f)
 
         // Long press -> ONE visual pulse + 1 LONG_PRESS telemetry, does NOT trigger onClick
@@ -400,9 +412,18 @@ class ExampleRobolectricTest {
         assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
         composeRule.onNodeWithTag("back_to_inputs_button").assertIsDisplayed()
         composeRule.onNodeWithTag("copy_solution_button").assertIsDisplayed()
+        // Verify Binary Punch Card appears first above Radar using unclipped positionInRoot.y
+        composeRule.onNodeWithTag("binary_punch_card_panel").assertIsDisplayed()
+        val popupPunchTop = composeRule.onNodeWithTag("binary_punch_card_panel").fetchSemanticsNode().positionInRoot.y
+        val popupRadarTop = composeRule.onNodeWithTag("radar_alignment_panel").fetchSemanticsNode().positionInRoot.y
+        assertTrue(
+            "Binary Punch Card ($popupPunchTop) must appear above Radar ($popupRadarTop) in Pop-up Results",
+            popupPunchTop < popupRadarTop && popupRadarTop > popupPunchTop + 100f
+        )
+        composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
 
         // Navigate back to Inputs, then open HistoryScreen in compact popup window
-        composeRule.onNodeWithTag("back_to_inputs_button").performClick()
+        composeRule.onNodeWithTag("back_to_inputs_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
         composeRule.onNodeWithTag("history_button").performScrollTo().performClick()
@@ -729,5 +750,46 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("NO FIRING SOLUTIONS STORED").assertIsDisplayed()
         composeRule.onNodeWithTag("history_entry_1").assertDoesNotExist()
+    }
+
+    @Test
+    fun `results screen places binary punch card first and radar panel in lower slot across modes`() {
+        val vm = FireControlViewModel(app)
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+
+        // MK6: Binary Punch Card (5x13 matrix) appears first above Radar
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
+
+        composeRule.onNodeWithTag("binary_punch_card_panel").assertIsDisplayed()
+        val punchCardY = composeRule.onNodeWithTag("binary_punch_card_panel").fetchSemanticsNode().positionInRoot.y
+        val radarY = composeRule.onNodeWithTag("radar_alignment_panel").fetchSemanticsNode().positionInRoot.y
+        assertTrue(
+            "Binary Punch Card top ($punchCardY) must be strictly above Radar top ($radarY)",
+            punchCardY < radarY && radarY > punchCardY + 100f
+        )
+        composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("AZIMUTH & TRAJECTORY RADAR").assertIsDisplayed()
+
+        // SFC mode: Binary Punch Card (Dual-Channel Terminal) also appears first above Radar
+        composeRule.onNodeWithTag("back_to_inputs_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val sfcPunchY = composeRule.onNodeWithTag("binary_punch_card_panel").fetchSemanticsNode().positionInRoot.y
+        val sfcRadarY = composeRule.onNodeWithTag("radar_alignment_panel").fetchSemanticsNode().positionInRoot.y
+        assertTrue(
+            "SFC Dual-Channel Terminal ($sfcPunchY) must appear above Radar ($sfcRadarY)",
+            sfcPunchY < sfcRadarY && sfcRadarY > sfcPunchY + 100f
+        )
+        composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
     }
 }

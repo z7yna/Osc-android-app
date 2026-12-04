@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
@@ -73,8 +74,8 @@ import com.example.ui.FireControlUiState
 import com.example.ui.components.*
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.LocalVisualHapticState
-import com.example.ui.haptics.animatedHighlightFactor
 import com.example.ui.haptics.liquidGlassClickable
+import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
@@ -260,7 +261,7 @@ private fun AppHeader(
                 modifier = Modifier.weight(1f)
             ) {
                 val emblemSize = if (metrics.isCompactWidth) 32.dp else 38.dp
-                val emblemRotation by animateFloatAsState(
+                val emblemRotationState = animateFloatAsState(
                     targetValue = when (selectedVariant) {
                         CannonOriginVariant.OSC_MK6 -> 0f
                         CannonOriginVariant.OSC_MS -> 45f
@@ -311,7 +312,7 @@ private fun AppHeader(
                         modifier = Modifier
                             .size(if (metrics.isCompactWidth) 16.dp else 19.dp)
                             .graphicsLayer {
-                                rotationZ = emblemRotation
+                                rotationZ = emblemRotationState.value
                             }
                     )
                 }
@@ -487,9 +488,10 @@ private fun AppHeader(
                         val isSelected = selectedVariant == variant
                         val visualState = rememberVisualHapticState(
                             pressedScale = 0.945f,
-                            pressedIconScale = 0.92f
+                            pressedIconScale = 0.92f,
+                            jumpHeightDp = 2.6f,
+                            jumpExpandScale = 1.032f
                         )
-                        val pressGlow = visualState.animatedHighlightFactor()
                         val textColor by animateColorAsState(
                             targetValue = if (isSelected || visualState.isPressedState) HighlightWhite else SecondaryText,
                             animationSpec = if (reducedMotion) tween(80) else OscMotion.colorTween(190),
@@ -501,23 +503,21 @@ private fun AppHeader(
                                 .weight(1f)
                                 .heightIn(min = 40.dp)
                                 .minimumInteractiveComponentSize()
-                                .graphicsLayer {
-                                    scaleX = visualState.containerScale
-                                    scaleY = visualState.containerScale
-                                }
+                                .liquidGlassJumpTransform(visualState)
                                 .testTag("variant_${variant.id}")
                                 .clip(RoundedCornerShape(999.dp))
                                 .drawBehind {
                                     val w = size.width
                                     val h = size.height
                                     if (w <= 1f || h <= 1f) return@drawBehind
+                                    val pressGlow = visualState.highlightFactor
                                     if (pressGlow > 0.01f) {
                                         val radius = h / 2f
                                         drawRoundRect(
                                             brush = Brush.radialGradient(
                                                 colors = listOf(
-                                                    HighlightWhite.copy(alpha = 0.18f * pressGlow),
-                                                    LiveRed.copy(alpha = 0.16f * pressGlow),
+                                                    HighlightWhite.copy(alpha = (0.18f * pressGlow).coerceIn(0f, 1f)),
+                                                    LiveRed.copy(alpha = (0.16f * pressGlow).coerceIn(0f, 1f)),
                                                     Color.Transparent
                                                 ),
                                                 center = Offset(w * 0.5f, h * 0.35f),
@@ -636,90 +636,96 @@ private fun RecentHistoryStripCard(
                     Spacer(modifier = Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         recentEntries.forEachIndexed { idx, entry ->
-                            val itemVisualState = rememberVisualHapticState(
-                                pressedScale = 0.97f,
-                                pressedIconScale = 0.86f
-                            )
-                            val itemGlow = itemVisualState.animatedHighlightFactor()
-                            val arrowNudge by animateFloatAsState(
-                                targetValue = if (itemVisualState.isPressedState && !itemVisualState.reducedMotion) -2.5f else 0f,
-                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
-                                label = "QuickHistoryArrowNudge"
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .graphicsLayer {
-                                        scaleX = itemVisualState.containerScale
-                                        scaleY = itemVisualState.containerScale
-                                    }
-                                    .testTag("quick_history_item_$idx")
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xCC040406))
-                                    .border(
-                                        width = (0.8f + 0.35f * itemGlow).dp,
-                                        color = if (itemVisualState.isPressedState) {
-                                            LiveRed.copy(alpha = 0.65f)
-                                        } else {
-                                            Color(0x26FFFFFF)
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .liquidGlassPulseOverlay(
-                                        visualState = itemVisualState,
-                                        cornerRadius = 12.dp,
-                                        pulseColor = LiveRed
-                                    )
-                                    .liquidGlassClickable(
-                                        interactionSource = itemVisualState.interactionSource,
-                                        indication = ripple(color = LiveRed),
-                                        role = Role.Button,
-                                        tapHapticType = HapticEventType.SELECTION,
-                                        visualState = itemVisualState,
-                                        onClick = {
-                                            onApplyHistoryEntry(entry)
-                                            Toast.makeText(
-                                                context,
-                                                "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                            key(entry.id) {
+                                val itemVisualState = rememberVisualHapticState(
+                                    pressedScale = 0.97f,
+                                    pressedIconScale = 0.86f,
+                                    jumpHeightDp = 2.8f,
+                                    jumpExpandScale = 1.022f
+                                )
+                                val arrowNudgeState = animateFloatAsState(
+                                    targetValue = if (itemVisualState.isPressedState && !itemVisualState.reducedMotion) -2.5f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
+                                    label = "QuickHistoryArrowNudge"
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .liquidGlassJumpTransform(itemVisualState)
+                                        .testTag("quick_history_item_$idx")
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xCC040406))
+                                        .drawBehind {
+                                            val glow = itemVisualState.highlightFactor
+                                            val r = 12.dp.toPx()
+                                            drawRoundRect(
+                                                brush = Brush.horizontalGradient(
+                                                    listOf(
+                                                        Color(0x28FFFFFF),
+                                                        ChromaticCyanEdge.copy(alpha = (0.16f + 0.18f * glow).coerceIn(0f, 1f)),
+                                                        LiveRed.copy(alpha = (0.18f + 0.50f * glow).coerceIn(0f, 1f))
+                                                    )
+                                                ),
+                                                cornerRadius = CornerRadius(r, r),
+                                                style = Stroke(width = (0.8f + 0.35f * glow).dp.toPx())
+                                            )
                                         }
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "TGT ${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()}",
-                                        style = OscTextStyles.NumericCompact,
-                                        color = HighlightWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${entry.cannonVariant.displayName} · ${"%,d".format(entry.totalTnt)} TNT · ${"%,.0f".format(entry.distance)}m",
-                                        style = OscTextStyles.MicroLabel,
-                                        fontSize = 9.sp,
-                                        color = SecondaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        .liquidGlassPulseOverlay(
+                                            visualState = itemVisualState,
+                                            cornerRadius = 12.dp,
+                                            pulseColor = LiveRed
+                                        )
+                                        .liquidGlassClickable(
+                                            interactionSource = itemVisualState.interactionSource,
+                                            indication = ripple(color = LiveRed),
+                                            role = Role.Button,
+                                            tapHapticType = HapticEventType.SELECTION,
+                                            visualState = itemVisualState,
+                                            onClick = {
+                                                onApplyHistoryEntry(entry)
+                                                Toast.makeText(
+                                                    context,
+                                                    "Loaded target (${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()})",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "TGT ${entry.targetX.toInt()}, ${entry.targetY.toInt()}, ${entry.targetZ.toInt()}",
+                                            style = OscTextStyles.NumericCompact,
+                                            color = HighlightWhite,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${entry.cannonVariant.displayName} · ${"%,d".format(entry.totalTnt)} TNT · ${"%,.0f".format(entry.distance)}m",
+                                            style = OscTextStyles.MicroLabel,
+                                            fontSize = 9.sp,
+                                            color = SecondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.NorthWest,
+                                        contentDescription = "Restore inputs",
+                                        tint = LiveRed,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .graphicsLayer {
+                                                scaleX = itemVisualState.iconScale
+                                                scaleY = itemVisualState.iconScale
+                                                translationX = arrowNudgeState.value.dp.toPx()
+                                                translationY = arrowNudgeState.value.dp.toPx()
+                                            }
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.NorthWest,
-                                    contentDescription = "Restore inputs",
-                                    tint = LiveRed,
-                                    modifier = Modifier
-                                        .size(15.dp)
-                                        .graphicsLayer {
-                                            scaleX = itemVisualState.iconScale
-                                            scaleY = itemVisualState.iconScale
-                                            translationX = arrowNudge.dp.toPx()
-                                            translationY = arrowNudge.dp.toPx()
-                                        }
-                                )
                             }
                         }
                     }
@@ -861,7 +867,7 @@ private fun CannonOriginCard(
                             onClick = onOpenPasscodePicker,
                             leadingIcon = {
                                 val vh = LocalVisualHapticState.current
-                                val keyTilt by animateFloatAsState(
+                                val keyTiltState = animateFloatAsState(
                                     targetValue = when {
                                         vh?.reducedMotion == true -> 0f
                                         vh?.isPressedState == true -> -22f
@@ -882,7 +888,7 @@ private fun CannonOriginCard(
                                     modifier = Modifier
                                         .size(13.dp)
                                         .graphicsLayer {
-                                            rotationZ = keyTilt
+                                            rotationZ = keyTiltState.value
                                         }
                                 )
                             }
