@@ -6,9 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -41,10 +39,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,7 +52,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -64,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 import com.example.domain.CannonOriginVariant
 import com.example.domain.Coordinates
 import com.example.domain.FireMode
@@ -79,8 +74,6 @@ import com.example.ui.haptics.liquidGlassJumpTransform
 import com.example.ui.haptics.liquidGlassPulseOverlay
 import com.example.ui.haptics.rememberVisualHapticState
 import com.example.ui.theme.*
-import kotlin.math.max
-import kotlin.math.min
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -378,7 +371,7 @@ private fun AppHeader(
                 LiquidCircularPlayButton(
                     onClick = onCalculate,
                     enabled = canCalculate,
-                    orbDiameter = if (metrics.isCompactWidth) 46.dp else 54.dp,
+                    orbDiameter = if (metrics.isCompactWidth) 44.dp else 50.dp,
                     caption = null,
                     modifier = Modifier.oscSharedBounds(
                         key = OscSharedKeys.PRIMARY_ORB,
@@ -393,175 +386,22 @@ private fun AppHeader(
 
         Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 8.dp else 14.dp))
 
-        // Segmented Liquid Glass Mode Switcher with physically sliding crimson indicator pill
-        LiquidGlassSurface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .oscSharedBounds(
-                    key = OscSharedKeys.MODE_CAPSULE,
-                    sharedScope = sharedScope,
-                    visibilityScope = screenVisibilityScope,
-                    clipShape = RoundedCornerShape(999.dp),
-                    zIndexInOverlay = 1.6f
-                ),
-            shape = RoundedCornerShape(999.dp),
-            cornerRadius = 999.dp,
-            accentRimColor = Crimson,
-            contentPadding = PaddingValues(4.dp)
-        ) {
-            val variants = CannonOriginVariant.entries
-            val selectedIndex = variants.indexOf(selectedVariant).coerceAtLeast(0)
-            val gap = 4.dp
-            var capsuleWidthPx by remember { mutableIntStateOf(0) }
-            val density = LocalDensity.current
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onSizeChanged { capsuleWidthPx = it.width }
-            ) {
-                val maxWidthDp = with(density) { capsuleWidthPx.toDp() }
-                val tabWidth = ((maxWidthDp - gap * (variants.size - 1)) / variants.size).coerceAtLeast(0.dp)
-                val targetIndicatorX = (tabWidth + gap) * selectedIndex
-                val indicatorX by animateDpAsState(
-                    targetValue = targetIndicatorX,
-                    animationSpec = if (reducedMotion) {
-                        tween(80)
-                    } else {
-                        spring(dampingRatio = 0.78f, stiffness = 400f)
-                    },
-                    label = "ModeIndicatorSlideX"
-                )
-
-                // Single physical sliding Liquid Glass pill glinting across tabs
-                if (tabWidth > 0.dp) {
-                    Box(
-                        modifier = Modifier
-                            .offset(x = indicatorX)
-                            .width(tabWidth)
-                            .height(40.dp)
-                            .shadow(
-                                elevation = 12.dp,
-                                shape = RoundedCornerShape(999.dp),
-                                spotColor = LiveRed.copy(alpha = 0.72f)
-                            )
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color(0xE6520718), Color(0xEB27020A))
-                                )
-                            )
-                            .drawBehind {
-                                val w = size.width
-                                if (w <= 1f || size.height <= 1f) return@drawBehind
-                                val inset = min(12.dp.toPx(), w * 0.25f)
-                                if (w - inset > inset + 1f) {
-                                    drawLine(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                HighlightWhite.copy(alpha = 0.72f),
-                                                Color.Transparent
-                                            )
-                                        ),
-                                        start = Offset(inset, 1.dp.toPx()),
-                                        end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
-                                        strokeWidth = 1.25.dp.toPx()
-                                    )
-                                }
-                            }
-                            .border(
-                                width = 1.dp,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(HighlightWhite.copy(alpha = 0.62f), LiveRed)
-                                ),
-                                shape = RoundedCornerShape(999.dp)
-                            )
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    variants.forEach { variant ->
-                        val isSelected = selectedVariant == variant
-                        val visualState = rememberVisualHapticState(
-                            pressedScale = 0.945f,
-                            pressedIconScale = 0.92f,
-                            jumpHeightDp = 2.6f,
-                            jumpExpandScale = 1.032f
-                        )
-                        val textColor by animateColorAsState(
-                            targetValue = if (isSelected || visualState.isPressedState) HighlightWhite else SecondaryText,
-                            animationSpec = if (reducedMotion) tween(80) else OscMotion.colorTween(190),
-                            label = "VariantTextColor"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .minimumInteractiveComponentSize()
-                                .liquidGlassJumpTransform(visualState)
-                                .testTag("variant_${variant.id}")
-                                .clip(RoundedCornerShape(999.dp))
-                                .drawBehind {
-                                    val w = size.width
-                                    val h = size.height
-                                    if (w <= 1f || h <= 1f) return@drawBehind
-                                    val pressGlow = visualState.highlightFactor
-                                    if (pressGlow > 0.01f) {
-                                        val radius = h / 2f
-                                        drawRoundRect(
-                                            brush = Brush.radialGradient(
-                                                colors = listOf(
-                                                    HighlightWhite.copy(alpha = (0.18f * pressGlow).coerceIn(0f, 1f)),
-                                                    LiveRed.copy(alpha = (0.16f * pressGlow).coerceIn(0f, 1f)),
-                                                    Color.Transparent
-                                                ),
-                                                center = Offset(w * 0.5f, h * 0.35f),
-                                                radius = (w * 0.65f).coerceAtLeast(1f)
-                                            ),
-                                            cornerRadius = CornerRadius(radius, radius)
-                                        )
-                                    }
-                                }
-                                .liquidGlassPulseOverlay(
-                                    visualState = visualState,
-                                    cornerRadius = 999.dp,
-                                    pulseColor = LiveRed
-                                )
-                                .liquidGlassClickable(
-                                    interactionSource = visualState.interactionSource,
-                                    indication = ripple(color = LiveRed),
-                                    role = Role.Tab,
-                                    tapHapticType = HapticEventType.SELECTION,
-                                    visualState = visualState,
-                                    onClick = { onSelectVariant(variant) }
-                                )
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = variant.displayName.uppercase(),
-                                style = OscTextStyles.MicroLabel.copy(
-                                    fontSize = if (metrics.isVeryNarrowWidth) 9.sp else OscTextStyles.MicroLabel.fontSize
-                                ),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = textColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = visualState.iconScale
-                                    scaleY = visualState.iconScale
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // Unified Concentric Segmented Mode Switcher
+        LiquidGlassSegmentedControl(
+            items = CannonOriginVariant.entries,
+            selectedItem = selectedVariant,
+            labelProvider = { it.displayName.uppercase() },
+            testTagProvider = { "variant_${it.id}" },
+            onSelect = onSelectVariant,
+            compact = false,
+            modifier = Modifier.oscSharedBounds(
+                key = OscSharedKeys.MODE_CAPSULE,
+                sharedScope = sharedScope,
+                visibilityScope = screenVisibilityScope,
+                clipShape = RoundedCornerShape(16.dp),
+                zIndexInOverlay = 1.6f
+            )
+        )
     }
 }
 
@@ -608,7 +448,7 @@ private fun RecentHistoryStripCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            LiquidGlassPill(
+            LiquidCompactActionButton(
                 label = "VIEW ALL",
                 isSelected = history.isNotEmpty(),
                 modifier = Modifier.testTag("view_all_history_pill"),
@@ -656,20 +496,42 @@ private fun RecentHistoryStripCard(
                                         .testTag("quick_history_item_$idx")
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(Color(0xCC040406))
-                                        .drawBehind {
-                                            val glow = itemVisualState.highlightFactor
+                                        .drawWithCache {
                                             val r = 12.dp.toPx()
-                                            drawRoundRect(
-                                                brush = Brush.horizontalGradient(
-                                                    listOf(
-                                                        Color(0x28FFFFFF),
-                                                        ChromaticCyanEdge.copy(alpha = (0.16f + 0.18f * glow).coerceIn(0f, 1f)),
-                                                        LiveRed.copy(alpha = (0.18f + 0.50f * glow).coerceIn(0f, 1f))
-                                                    )
-                                                ),
-                                                cornerRadius = CornerRadius(r, r),
-                                                style = Stroke(width = (0.8f + 0.35f * glow).dp.toPx())
+                                            val corner = CornerRadius(r, r)
+                                            val restingStroke = Stroke(width = 0.8.dp.toPx())
+                                            val activeStroke = Stroke(width = 1.15.dp.toPx())
+                                            val restingRimBrush = Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0x28FFFFFF),
+                                                    ChromaticCyanEdge.copy(alpha = 0.16f),
+                                                    LiveRed.copy(alpha = 0.18f)
+                                                )
                                             )
+                                            val activeRimBrush = Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(0x36FFFFFF),
+                                                    ChromaticCyanEdge.copy(alpha = 0.34f),
+                                                    LiveRed.copy(alpha = 0.68f)
+                                                )
+                                            )
+                                            onDrawBehind {
+                                                val glow = itemVisualState.highlightFactor
+                                                drawRoundRect(
+                                                    brush = restingRimBrush,
+                                                    alpha = 1f - glow * 0.6f,
+                                                    cornerRadius = corner,
+                                                    style = restingStroke
+                                                )
+                                                if (glow > 0.01f) {
+                                                    drawRoundRect(
+                                                        brush = activeRimBrush,
+                                                        alpha = glow.coerceIn(0f, 1f),
+                                                        cornerRadius = corner,
+                                                        style = activeStroke
+                                                    )
+                                                }
+                                            }
                                         }
                                         .liquidGlassPulseOverlay(
                                             visualState = itemVisualState,
@@ -769,12 +631,12 @@ private fun CannonOriginCard(
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LiquidGlassPill(
+                LiquidCompactActionButton(
                     label = "0, 64, 0",
                     modifier = Modifier.testTag("preset_origin_default"),
                     onClick = { onSetPreset(Coordinates(0.0, 64.0, 0.0)) }
                 )
-                LiquidGlassPill(
+                LiquidCompactActionButton(
                     label = "SPAWN",
                     modifier = Modifier.testTag("preset_origin_spawn"),
                     onClick = { onSetPreset(Coordinates(0.0, 100.0, 0.0)) }
@@ -854,7 +716,7 @@ private fun CannonOriginCard(
                                 .padding(end = 8.dp)
                         )
 
-                        LiquidGlassPill(
+                        LiquidCompactActionButton(
                             label = "CODE ${renderState.passcodeStr}",
                             isSelected = isCurrentVariant && renderState.isPasscodeDrawerOpen,
                             modifier = Modifier
@@ -963,27 +825,15 @@ private fun TargetCard(
                     )
                 }
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xCC040406))
-                        .border(0.8.dp, Color(0x26FFFFFF), RoundedCornerShape(999.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    LiquidGlassPill(
-                        label = "NUKE",
-                        isSelected = state.fireMode == FireMode.NUKE,
-                        modifier = Modifier.testTag("fire_mode_nuke"),
-                        onClick = { onSetFireMode(FireMode.NUKE) }
-                    )
-                    LiquidGlassPill(
-                        label = "STAB",
-                        isSelected = state.fireMode == FireMode.STAB,
-                        modifier = Modifier.testTag("fire_mode_stab"),
-                        onClick = { onSetFireMode(FireMode.STAB) }
-                    )
-                }
+                LiquidGlassSegmentedControl(
+                    items = FireMode.entries,
+                    selectedItem = state.fireMode,
+                    labelProvider = { it.name },
+                    testTagProvider = { "fire_mode_${it.id}" },
+                    onSelect = onSetFireMode,
+                    compact = true,
+                    modifier = Modifier.width(if (metrics.isCompactWidth) 132.dp else 148.dp)
+                )
             }
         }
 
@@ -1049,36 +899,35 @@ private fun TargetCard(
                             color = SecondaryText
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        if (metrics.isVeryNarrowWidth) {
+                        if (metrics.isCompactWidth) {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 SFC_PAYLOAD_SIZES.forEach { size ->
-                                    val isSelected = renderState.nukeSize == size
-                                    LiquidGlassPill(
+                                    LiquidCircularSelectionButton(
                                         label = size.toString(),
-                                        isSelected = isSelected,
-                                        modifier = Modifier.testTag("sfc_size_$size"),
-                                        onClick = { onSetNukeSize(size) }
+                                        isSelected = renderState.nukeSize == size,
+                                        diameter = 38.dp,
+                                        onClick = { onSetNukeSize(size) },
+                                        modifier = Modifier.testTag("sfc_size_$size")
                                     )
                                 }
                             }
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SFC_PAYLOAD_SIZES.forEach { size ->
-                                    val isSelected = renderState.nukeSize == size
-                                    LiquidGlassPill(
+                                    LiquidCircularSelectionButton(
                                         label = size.toString(),
-                                        isSelected = isSelected,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("sfc_size_$size"),
-                                        onClick = { onSetNukeSize(size) }
+                                        isSelected = renderState.nukeSize == size,
+                                        diameter = 44.dp,
+                                        onClick = { onSetNukeSize(size) },
+                                        modifier = Modifier.testTag("sfc_size_$size")
                                     )
                                 }
                             }

@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -353,62 +352,23 @@ fun PasscodePickerBottomSheet(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Close Button (>=48dp touch target) with glass compression, jump & icon turn
-                    val closeVisualState = rememberVisualHapticState(
-                        pressedScale = 0.88f,
-                        pressedIconScale = 0.84f,
-                        jumpHeightDp = 3.0f,
-                        jumpExpandScale = 1.040f
-                    )
-                    val closeRotationState = animateFloatAsState(
-                        targetValue = if (closeVisualState.isPressedState && !closeVisualState.reducedMotion) 18f else 0f,
-                        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
-                        label = "DrawerCloseRotation"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(38.dp)
-                            .liquidGlassJumpTransform(closeVisualState)
-                            .clip(CircleShape)
-                            .drawBehind {
-                                val closeGlow = closeVisualState.highlightFactor
-                                drawCircle(
-                                    color = Color(0x22FFFFFF).copy(alpha = (0.14f + 0.16f * closeGlow).coerceIn(0f, 1f))
-                                )
-                                drawCircle(
-                                    brush = Brush.linearGradient(
-                                        listOf(
-                                            HighlightWhite.copy(alpha = (0.34f + 0.36f * closeGlow).coerceIn(0f, 1f)),
-                                            ChromaticCyanEdge.copy(alpha = 0.22f),
-                                            LiveRed.copy(alpha = (0.30f + 0.38f * closeGlow).coerceIn(0f, 1f))
-                                        )
-                                    ),
-                                    style = Stroke(width = (1f + 0.35f * closeGlow).dp.toPx())
-                                )
-                            }
-                            .liquidGlassPulseOverlay(
-                                visualState = closeVisualState,
-                                cornerRadius = 999.dp,
-                                pulseColor = HighlightWhite
-                            )
-                            .testTag("close_passcode_drawer")
-                            .liquidGlassClickable(
-                                interactionSource = closeVisualState.interactionSource,
-                                indication = ripple(color = HighlightWhite),
-                                role = Role.Button,
-                                tapHapticType = HapticEventType.TAP,
-                                visualState = closeVisualState,
-                                onClick = onDismiss
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    // Unified Circular Optical Icon Button (same geometry, border, & press-jump as History/Play)
+                    LiquidCircularIconButton(
+                        onClick = onDismiss,
+                        diameter = 38.dp,
+                        testTagName = "close_passcode_drawer"
+                    ) { closeVisualState ->
+                        val closeRotationState = animateFloatAsState(
+                            targetValue = if (closeVisualState.isPressedState && !closeVisualState.reducedMotion) 18f else 0f,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
+                            label = "DrawerCloseRotation"
+                        )
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close passcodes drawer",
                             tint = HighlightWhite,
                             modifier = Modifier
-                                .size(20.dp)
+                                .size(19.dp)
                                 .graphicsLayer {
                                     scaleX = closeVisualState.iconScale
                                     scaleY = closeVisualState.iconScale

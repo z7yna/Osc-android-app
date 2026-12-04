@@ -11,11 +11,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -177,21 +177,19 @@ fun FireControlApp(
         }
     }
 
-    var inputScrollProgress by remember { mutableFloatStateOf(0f) }
-    var resultsScrollProgress by remember { mutableFloatStateOf(0f) }
-    var historyScrollProgress by remember { mutableFloatStateOf(0f) }
-
-    val targetScrollProgress = when (state.screenMode) {
-        ScreenMode.INPUT -> inputScrollProgress
-        ScreenMode.RESULTS -> resultsScrollProgress + 0.35f
-        ScreenMode.HISTORY -> historyScrollProgress + 0.2f
+    val prismBackdropState = remember { PrismBackdropState() }
+    val parallaxAnim = remember { Animatable(0f) }
+    val currentScreenMode by rememberUpdatedState(state.screenMode)
+    LaunchedEffect(reducedMotion) {
+        snapshotFlow {
+            prismBackdropState.targetParallaxForScreen(currentScreenMode.ordinal)
+        }.collect { target ->
+            parallaxAnim.animateTo(
+                targetValue = target,
+                animationSpec = if (reducedMotion) tween(90) else spring(stiffness = Spring.StiffnessLow)
+            )
+        }
     }
-
-    val animatedParallaxState = animateFloatAsState(
-        targetValue = targetScrollProgress,
-        animationSpec = if (reducedMotion) tween(90) else spring(stiffness = Spring.StiffnessLow),
-        label = "RootsParallax"
-    )
 
     val rootsPhaseState: State<Float> = if (reducedMotion) {
         remember { mutableFloatStateOf(0f) }
@@ -208,8 +206,7 @@ fun FireControlApp(
         )
     }
 
-    val prismBackdropState = remember { PrismBackdropState() }
-    prismBackdropState.scrollParallaxState = animatedParallaxState
+    prismBackdropState.scrollParallaxState = parallaxAnim.asState()
     prismBackdropState.rootsPhaseState = rootsPhaseState
 
     BoxWithConstraints(
@@ -313,7 +310,7 @@ fun FireControlApp(
                                                     snappedFieldAnchorXFraction = fraction
                                                 }
                                             },
-                                            onScrollProgressChanged = { inputScrollProgress = it }
+                                            onScrollProgressChanged = { prismBackdropState.updateScrollProgress(0, it) }
                                         )
                                     }
                                     ScreenMode.RESULTS -> {
@@ -324,7 +321,7 @@ fun FireControlApp(
                                             scrollState = resultsScrollState,
                                             sharedScope = sharedScope,
                                             screenVisibilityScope = this@AnimatedContent,
-                                            onScrollProgressChanged = { resultsScrollProgress = it }
+                                            onScrollProgressChanged = { prismBackdropState.updateScrollProgress(1, it) }
                                         )
                                     }
                                     ScreenMode.HISTORY -> {
@@ -336,7 +333,7 @@ fun FireControlApp(
                                             scrollState = historyScrollState,
                                             sharedScope = sharedScope,
                                             screenVisibilityScope = this@AnimatedContent,
-                                            onScrollProgressChanged = { historyScrollProgress = it }
+                                            onScrollProgressChanged = { prismBackdropState.updateScrollProgress(2, it) }
                                         )
                                     }
                                 }

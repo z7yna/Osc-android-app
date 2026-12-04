@@ -243,13 +243,13 @@ fun ResultsScreen(
                                 key = OscSharedKeys.NAV_BACK_PILL,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(999.dp),
+                                clipShape = RoundedCornerShape(16.dp),
                                 zIndexInOverlay = 2f
                             )
                             .testTag("back_to_inputs_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val arrowNudge by animateFloatAsState(
+                            val arrowNudgeState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -3.0f else 0f,
                                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
                                 label = "ResultsBackArrowNudge"
@@ -261,7 +261,7 @@ fun ResultsScreen(
                                 modifier = Modifier
                                     .size(16.dp)
                                     .graphicsLayer {
-                                        translationX = arrowNudge.dp.toPx()
+                                        translationX = arrowNudgeState.value.dp.toPx()
                                     }
                             )
                         }
@@ -296,13 +296,13 @@ fun ResultsScreen(
                                 key = OscSharedKeys.PRIMARY_ORB,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(999.dp),
+                                clipShape = RoundedCornerShape(16.dp),
                                 zIndexInOverlay = 2.1f
                             )
                             .testTag("copy_solution_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val copyLift by animateFloatAsState(
+                            val copyLiftState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -1.5f else 0f,
                                 animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
                                 label = "CopyIconLift"
@@ -319,7 +319,7 @@ fun ResultsScreen(
                                     modifier = Modifier
                                         .size(16.dp)
                                         .graphicsLayer {
-                                            translationY = copyLift.dp.toPx()
+                                            translationY = copyLiftState.value.dp.toPx()
                                         }
                                 )
                             }
@@ -408,16 +408,16 @@ fun ResultsScreen(
                             key = OscSharedKeys.MODE_CAPSULE,
                             sharedScope = sharedScope,
                             visibilityScope = screenVisibilityScope,
-                            clipShape = RoundedCornerShape(999.dp),
+                            clipShape = RoundedCornerShape(12.dp),
                             zIndexInOverlay = 1.6f
                         )
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0xE6520718), Color(0xEB27020A))
                             )
                         )
-                        .border(0.9.dp, LiveRed.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                        .border(0.9.dp, LiveRed.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -510,7 +510,7 @@ fun ResultsScreen(
                         modifier = Modifier.testTag("new_calculation_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val spinDeg by animateFloatAsState(
+                            val spinDegState = animateFloatAsState(
                                 targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) 42f else 0f,
                                 animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
                                 label = "RefreshSpin"
@@ -522,7 +522,7 @@ fun ResultsScreen(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .graphicsLayer {
-                                        rotationZ = spinDeg
+                                        rotationZ = spinDegState.value
                                     }
                             )
                         }
@@ -541,7 +541,7 @@ private fun StaggeredGlassBlock(
     content: @Composable () -> Unit
 ) {
     val isShown = reducedMotion || revealedStep >= stepIndex
-    val progress by animateFloatAsState(
+    val progressState = animateFloatAsState(
         targetValue = if (isShown) 1f else 0f,
         animationSpec = if (reducedMotion) {
             tween(90)
@@ -553,7 +553,7 @@ private fun StaggeredGlassBlock(
 
     Box(
         modifier = Modifier.graphicsLayer {
-            val p = progress.coerceIn(0f, 1f)
+            val p = progressState.value.coerceIn(0f, 1f)
             alpha = p
             if (!reducedMotion) {
                 translationY = (1f - p) * 16.dp.toPx()

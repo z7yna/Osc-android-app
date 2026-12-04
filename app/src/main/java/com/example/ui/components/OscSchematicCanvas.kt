@@ -210,9 +210,9 @@ fun OscSchematicCanvas(
                             val cardinalStroke = 1.3.dp.toPx()
                             val minorStroke = 0.8.dp.toPx()
                             val trajectoryWidth = 2.2.dp.toPx()
-                            val haloPulseR = 12.dp.toPx()
-                            val ringReticleR = 6.5.dp.toPx()
-                            val dotReticleR = 2.8.dp.toPx()
+                            val originOuterStroke = Stroke(width = 1.dp.toPx())
+                            val originOuterR = 7.dp.toPx()
+                            val originInnerR = 3.dp.toPx()
 
                             onDrawBehind {
                                 drawCircle(brush = centerGlowBrush, radius = radius, center = center)
@@ -254,7 +254,6 @@ fun OscSchematicCanvas(
                                 val animUnitZ = unitZState.value
                                 val animReach = reachState.value
                                 val animAzimuth = azimuthState.value
-                                val pulseAlpha = pulseAlphaState.value
 
                                 val targetOffset = Offset(
                                     center.x + animUnitX * radius * animReach * sweep,
@@ -270,6 +269,7 @@ fun OscSchematicCanvas(
                                     size = Size(radius * 2f, radius * 2f)
                                 )
 
+                                val targetCenterDotR = 2.8.dp.toPx()
                                 if ((targetOffset - center).getDistance() > 1f) {
                                     drawLine(
                                         brush = Brush.linearGradient(
@@ -284,34 +284,61 @@ fun OscSchematicCanvas(
                                     )
                                 }
 
-                                // Target Reticle & Pulsing Lock Halo (no rotating sweep line)
                                 drawCircle(
-                                    color = LiveRed.copy(alpha = 0.25f * pulseAlpha),
+                                    color = HighlightWhite.copy(alpha = 0.35f),
+                                    radius = originOuterR,
+                                    center = center,
+                                    style = originOuterStroke
+                                )
+                                drawCircle(
+                                    color = HighlightWhite,
+                                    radius = originInnerR,
+                                    center = center
+                                )
+                                drawCircle(
+                                    color = HighlightWhite,
+                                    radius = targetCenterDotR,
+                                    center = targetOffset
+                                )
+                            }
+                        }
+                )
+
+                // GPU-layer-isolated 60fps reticle pulse: RenderNode alpha updates without invalidating any drawWithCache block
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (metrics.isCompactWidth) 12.dp else 18.dp)
+                        .graphicsLayer {
+                            alpha = pulseAlphaState.value.coerceIn(0f, 1f)
+                        }
+                        .drawWithCache {
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val radius = min(size.width, size.height) / 2f * 0.86f
+                            if (radius <= 2f) {
+                                return@drawWithCache onDrawBehind {}
+                            }
+                            val haloPulseR = 12.dp.toPx()
+                            val ringReticleR = 6.5.dp.toPx()
+                            val reticleStroke = Stroke(width = 1.6.dp.toPx())
+                            val haloColor = LiveRed.copy(alpha = 0.25f)
+
+                            onDrawBehind {
+                                val sweep = sweepProgress.value
+                                val targetOffset = Offset(
+                                    center.x + unitXState.value * radius * reachState.value * sweep,
+                                    center.y + unitZState.value * radius * reachState.value * sweep
+                                )
+                                drawCircle(
+                                    color = haloColor,
                                     radius = haloPulseR,
                                     center = targetOffset
                                 )
                                 drawCircle(
-                                    color = LiveRed.copy(alpha = pulseAlpha),
+                                    color = LiveRed,
                                     radius = ringReticleR,
                                     center = targetOffset,
-                                    style = Stroke(width = 1.6.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = HighlightWhite,
-                                    radius = dotReticleR,
-                                    center = targetOffset
-                                )
-
-                                drawCircle(
-                                    color = HighlightWhite.copy(alpha = 0.35f),
-                                    radius = 7.dp.toPx(),
-                                    center = center,
-                                    style = Stroke(width = 1.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = HighlightWhite,
-                                    radius = 3.dp.toPx(),
-                                    center = center
+                                    style = reticleStroke
                                 )
                             }
                         }

@@ -138,7 +138,7 @@ fun HistoryScreen(
                                 key = OscSharedKeys.NAV_BACK_PILL,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(999.dp),
+                                clipShape = RoundedCornerShape(16.dp),
                                 zIndexInOverlay = 2f
                             )
                             .testTag("history_back_button"),
@@ -174,7 +174,7 @@ fun HistoryScreen(
                                 key = OscSharedKeys.PRIMARY_ORB,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(999.dp),
+                                clipShape = RoundedCornerShape(16.dp),
                                 zIndexInOverlay = 2.1f
                             )
                             .testTag("history_clear_button"),

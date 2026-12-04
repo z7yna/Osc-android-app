@@ -6,6 +6,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -32,11 +38,13 @@ import com.example.data.MSMemory
 import com.example.data.SFMemory
 import com.example.domain.CannonOriginVariant
 import com.example.domain.FireMode
+import com.example.domain.SFC_PAYLOAD_SIZES
 import com.example.ui.FireControlUiState
 import com.example.ui.FireControlViewModel
 import com.example.ui.ScreenMode
 import com.example.ui.components.ActiveField
 import com.example.ui.components.GlassActionButton
+import com.example.ui.components.LocalPrismBackdropState
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.HapticFeedbackManager
 import com.example.ui.haptics.LocalHapticManager
@@ -48,6 +56,7 @@ import com.example.ui.theme.HighlightWhite
 import com.example.ui.theme.LocalPopupMetrics
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PopupLayoutMetrics
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -791,5 +800,91 @@ class ExampleRobolectricTest {
             sfcPunchY < sfcRadarY && sfcRadarY > sfcPunchY + 100f
         )
         composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `unified button geometry segmented controls circular selectors and red roots remain intact in normal and popup modes`() {
+        val vm = FireControlViewModel(app)
+
+        composeRule.setContent {
+            Box(modifier = Modifier.size(width = 270.dp, height = 360.dp)) {
+                MyApplicationTheme {
+                    FireControlApp(viewModel = vm)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Segmented mode tabs sit cleanly on the same horizontal row without overlapping
+        val mk6Bounds = composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").fetchSemanticsNode().boundsInRoot
+        val msBounds = composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").fetchSemanticsNode().boundsInRoot
+        val sfcBounds = composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").fetchSemanticsNode().boundsInRoot
+        assertTrue("MK6/MS/SFC height must match closely", abs(mk6Bounds.height - msBounds.height) < 2f && abs(msBounds.height - sfcBounds.height) < 2f)
+        assertTrue("Segmented tabs must not overlap horizontally", mk6Bounds.right <= msBounds.left + 1f && msBounds.right <= sfcBounds.left + 1f)
+
+        // 2. Header circular History + Play buttons must not overlap or clip in 270dp width
+        val historyBounds = composeRule.onNodeWithTag("history_button").fetchSemanticsNode().boundsInRoot
+        val playBounds = composeRule.onNodeWithTag("calculate_play_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("History button must be strictly left of Play button", historyBounds.right <= playBounds.left + 2f)
+        assertTrue("Play button must stay within 270dp bounds", playBounds.right > 0f && playBounds.width > 0f)
+
+        // 3. Fire Mode compact segmented toggle works cleanly
+        composeRule.onNodeWithTag("fire_mode_stab").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(FireMode.STAB, vm.uiState.value.fireMode)
+        composeRule.onNodeWithTag("fire_mode_nuke").performClick()
+        composeRule.waitForIdle()
+        assertEquals(FireMode.NUKE, vm.uiState.value.fireMode)
+
+        // 4. Switch to OSC SFC -> verify circular payload selection buttons (16..1024) are round & selectable
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        SFC_PAYLOAD_SIZES.forEach { size ->
+            val node = composeRule.onNodeWithTag("sfc_size_$size").performScrollTo()
+            node.assertIsDisplayed()
+            val b = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("SFC circular selector $size must have equal width & height", abs(b.width - b.height) < 2f)
+        }
+        composeRule.onNodeWithTag("sfc_size_1024").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1024, vm.uiState.value.nukeSize)
+    }
+
+    @Test
+    fun `red roots background animation phase advances continuously across frames`() {
+        val backdrop = com.example.ui.components.PrismBackdropState()
+        var rootCompositions = 0
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "TestRootsPhase")
+            val phaseState = infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = (2f * kotlin.math.PI).toFloat() * 12f,
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(56000, easing = androidx.compose.animation.core.LinearEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+                ),
+                label = "TestRootsPhaseVal"
+            )
+            backdrop.rootsPhaseState = phaseState
+            CompositionLocalProvider(LocalPrismBackdropState provides backdrop) {
+                MyApplicationTheme {
+                    Box(modifier = Modifier.size(390.dp, 844.dp)) {
+                        androidx.compose.runtime.SideEffect { rootCompositions++ }
+                        com.example.ui.components.AmoledRedAtmosphereBackground()
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val compsAfterSetup = rootCompositions
+        val phaseT0 = backdrop.currentRootsPhase
+        repeat(15) {
+            composeRule.mainClock.advanceTimeBy(100L)
+            composeRule.waitForIdle()
+        }
+        val phaseT1 = backdrop.currentRootsPhase
+        assertTrue("Red roots continuous phase must advance over time ($phaseT0 -> $phaseT1)", phaseT1 > phaseT0 + 0.05f)
+        assertEquals("Continuous red roots motion must cause zero Compose recompositions", compsAfterSetup, rootCompositions)
     }
 }

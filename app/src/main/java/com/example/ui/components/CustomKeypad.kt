@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -608,7 +609,8 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
         jumpHeightDp = 2.8f,
         jumpExpandScale = 1.032f
     )
-    val shape = RoundedCornerShape(999.dp)
+    val cornerDp = 12.dp
+    val shape = RoundedCornerShape(cornerDp)
 
     Box(
         modifier = Modifier
@@ -630,9 +632,9 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
             modifier = Modifier
                 .heightIn(min = 36.dp)
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = 4.dp,
                     shape = shape,
-                    spotColor = LiveRed.copy(alpha = 0.72f)
+                    spotColor = LiveRed.copy(alpha = 0.55f)
                 )
                 .clip(shape)
                 .background(
@@ -640,41 +642,61 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                         colors = listOf(Color(0xEB66091E), Color(0xF22B020B))
                     )
                 )
-                .drawBehind {
+                .drawWithCache {
                     val w = size.width
                     val h = size.height
-                    if (w <= 1f || h <= 1f) return@drawBehind
-                    val glow = visualState.highlightFactor
-                    val inset = min(10.dp.toPx(), w * 0.25f)
-                    if (w - inset > inset + 1f) {
-                        drawLine(
-                            brush = Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    HighlightWhite.copy(alpha = (0.7f + 0.25f * glow).coerceIn(0f, 1f)),
-                                    Color.Transparent
-                                )
-                            ),
-                            start = Offset(inset, 1.dp.toPx()),
-                            end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
-                            strokeWidth = (1f + 0.4f * glow).dp.toPx()
-                        )
+                    if (w <= 1f || h <= 1f) {
+                        return@drawWithCache onDrawBehind {}
                     }
-                    val radius = CornerRadius(h / 2f, h / 2f)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                HighlightWhite.copy(alpha = (0.65f + 0.30f * glow).coerceIn(0f, 1f)),
-                                LiveRed
-                            )
-                        ),
-                        cornerRadius = radius,
-                        style = Stroke(width = (1f + 0.35f * glow).dp.toPx())
+                    val r = cornerDp.toPx()
+                    val cr = CornerRadius(r, r)
+                    val inset = min(10.dp.toPx(), w * 0.25f)
+                    val glintY = 1.dp.toPx()
+                    val glintEnd = max(w - inset, inset + 1f)
+                    val glintBrush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.82f), Color.Transparent)
                     )
+                    val restingRimBrush = Brush.verticalGradient(
+                        colors = listOf(HighlightWhite.copy(alpha = 0.65f), LiveRed)
+                    )
+                    val activeRimBrush = Brush.verticalGradient(
+                        colors = listOf(HighlightWhite.copy(alpha = 0.92f), LiveRed)
+                    )
+                    val restingStroke = Stroke(width = 1.dp.toPx())
+                    val activeStroke = Stroke(width = 1.35.dp.toPx())
+                    val baseGlintPx = 1.dp.toPx()
+                    val extraGlintPx = 0.4.dp.toPx()
+
+                    onDrawBehind {
+                        val glow = visualState.highlightFactor
+                        if (w - inset > inset + 1f) {
+                            drawLine(
+                                brush = glintBrush,
+                                alpha = (0.78f + 0.22f * glow).coerceIn(0f, 1f),
+                                start = Offset(inset, glintY),
+                                end = Offset(glintEnd, glintY),
+                                strokeWidth = baseGlintPx + extraGlintPx * glow
+                            )
+                        }
+                        drawRoundRect(
+                            brush = restingRimBrush,
+                            alpha = 1f - glow * 0.5f,
+                            cornerRadius = cr,
+                            style = restingStroke
+                        )
+                        if (glow > 0.01f) {
+                            drawRoundRect(
+                                brush = activeRimBrush,
+                                alpha = glow.coerceIn(0f, 1f),
+                                cornerRadius = cr,
+                                style = activeStroke
+                            )
+                        }
+                    }
                 }
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
-                    cornerRadius = 999.dp,
+                    cornerRadius = cornerDp,
                     pulseColor = LiveRed
                 )
                 .padding(horizontal = if (metrics.isVeryNarrowWidth) 9.dp else 14.dp, vertical = 7.dp),
@@ -740,10 +762,10 @@ private fun LiquidNumKey(
         modifier = modifier
             .liquidGlassJumpTransform(visualState)
             .shadow(
-                elevation = if (enabled) 6.dp else 0.dp,
+                elevation = if (enabled) 5.dp else 0.dp,
                 shape = shape,
                 ambientColor = AmoledBlack,
-                spotColor = if (isAction) LiveRed.copy(alpha = 0.45f * enabledFactor) else AmoledBlack
+                spotColor = if (isAction) LiveRed.copy(alpha = 0.40f * enabledFactor) else AmoledBlack
             )
             .clip(shape)
             .background(
@@ -763,89 +785,115 @@ private fun LiquidNumKey(
                     }
                 )
             )
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                if (w <= 1f || h <= 1f) return@drawBehind
+                if (w <= 1f || h <= 1f) {
+                    return@drawWithCache onDrawBehind {}
+                }
                 val r = 14.dp.toPx()
-                val glow = if (enabled) visualState.highlightFactor else 0f
-
-                if (enabledFactor > 0.02f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                HighlightWhite.copy(alpha = ((0.16f + 0.18f * glow) * enabledFactor).coerceIn(0f, 1f)),
-                                HighlightWhite.copy(alpha = 0.03f * enabledFactor),
-                                Color.Transparent
-                            ),
-                            startY = 0f,
-                            endY = (h * 0.50f).coerceAtLeast(1f)
-                        ),
-                        cornerRadius = CornerRadius(r, r)
-                    )
-
-                    val bottomStart = (h * 0.55f).coerceAtMost(h - 1f)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, AmoledBlack.copy(alpha = 0.65f)),
-                            startY = bottomStart,
-                            endY = h
-                        ),
-                        cornerRadius = CornerRadius(r, r)
-                    )
-
-                    if (glow > 0.01f) {
-                        val keyRadius = (w * 0.68f).coerceAtLeast(1f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    (if (isAction) LiveRed else HighlightWhite).copy(alpha = (0.36f * glow).coerceIn(0f, 1f)),
-                                    LiveRed.copy(alpha = (0.18f * glow).coerceIn(0f, 1f)),
-                                    Color.Transparent
-                                ),
-                                center = Offset(w * 0.5f, h * 0.45f),
-                                radius = keyRadius
-                            ),
-                            radius = keyRadius,
-                            center = Offset(w * 0.5f, h * 0.45f)
+                val cr = CornerRadius(r, r)
+                val topGlintBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        HighlightWhite.copy(alpha = 0.24f),
+                        HighlightWhite.copy(alpha = 0.03f),
+                        Color.Transparent
+                    ),
+                    startY = 0f,
+                    endY = (h * 0.50f).coerceAtLeast(1f)
+                )
+                val bottomDepthBrush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, AmoledBlack.copy(alpha = 0.65f)),
+                    startY = (h * 0.55f).coerceAtMost(h - 1f),
+                    endY = h
+                )
+                val keySpotCenter = Offset(w * 0.5f, h * 0.45f)
+                val keySpotRadius = (w * 0.68f).coerceAtLeast(1f)
+                val touchSpotBrush = Brush.radialGradient(
+                    colors = listOf(
+                        (if (isAction) LiveRed else HighlightWhite).copy(alpha = 0.36f),
+                        LiveRed.copy(alpha = 0.18f),
+                        Color.Transparent
+                    ),
+                    center = keySpotCenter,
+                    radius = keySpotRadius
+                )
+                val inset = min(10.dp.toPx(), w * 0.25f)
+                val glintY = 1.dp.toPx()
+                val glintEnd = max(w - inset, inset + 1f)
+                val lineGlintBrush = Brush.horizontalGradient(
+                    listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.78f), Color.Transparent)
+                )
+                val restingRimBrush = Brush.linearGradient(
+                    colors = if (isAction) {
+                        listOf(HighlightWhite.copy(alpha = 0.45f), LiveRed.copy(alpha = 0.78f), DeepRed)
+                    } else {
+                        listOf(
+                            HighlightWhite.copy(alpha = 0.38f),
+                            ChromaticCyanEdge.copy(alpha = 0.24f),
+                            Crimson.copy(alpha = 0.30f)
                         )
                     }
-
-                    val inset = min(10.dp.toPx(), w * 0.25f)
-                    if (w - inset > inset + 1f) {
-                        drawLine(
-                            brush = Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    HighlightWhite.copy(alpha = (0.55f + 0.35f * glow).coerceIn(0f, 1f)),
-                                    Color.Transparent
-                                )
-                            ),
-                            start = Offset(inset, 1.dp.toPx()),
-                            end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
-                            strokeWidth = (1f + 0.3f * glow).dp.toPx()
+                )
+                val activeRimBrush = Brush.linearGradient(
+                    colors = if (isAction) {
+                        listOf(HighlightWhite.copy(alpha = 0.77f), LiveRed.copy(alpha = 0.85f), DeepRed)
+                    } else {
+                        listOf(
+                            HighlightWhite.copy(alpha = 0.72f),
+                            ChromaticCyanEdge.copy(alpha = 0.40f),
+                            Crimson.copy(alpha = 0.66f)
                         )
                     }
+                )
+                val restingStroke = Stroke(width = 0.9.dp.toPx())
+                val activeStroke = Stroke(width = 1.25.dp.toPx())
+                val lineStrokePx = 1.dp.toPx()
 
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = if (isAction) {
-                                listOf(
-                                    HighlightWhite.copy(alpha = (0.45f + 0.32f * glow).coerceIn(0f, 1f)),
-                                    LiveRed.copy(alpha = 0.78f),
-                                    DeepRed
-                                )
-                            } else {
-                                listOf(
-                                    HighlightWhite.copy(alpha = (0.38f + 0.34f * glow).coerceIn(0f, 1f)),
-                                    ChromaticCyanEdge.copy(alpha = (0.24f + 0.16f * glow).coerceIn(0f, 1f)),
-                                    Crimson.copy(alpha = (0.30f + 0.36f * glow).coerceIn(0f, 1f))
-                                )
-                            }
-                        ),
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = (0.9f + 0.35f * glow).dp.toPx())
-                    )
+                onDrawBehind {
+                    val glow = if (enabled) visualState.highlightFactor else 0f
+                    if (enabledFactor > 0.02f) {
+                        drawRoundRect(
+                            brush = topGlintBrush,
+                            alpha = (0.72f * enabledFactor + 0.28f * glow * enabledFactor).coerceIn(0f, 1f),
+                            cornerRadius = cr
+                        )
+                        drawRoundRect(
+                            brush = bottomDepthBrush,
+                            cornerRadius = cr
+                        )
+                        if (glow > 0.01f) {
+                            drawCircle(
+                                brush = touchSpotBrush,
+                                alpha = glow.coerceIn(0f, 1f),
+                                radius = keySpotRadius,
+                                center = keySpotCenter
+                            )
+                        }
+                        if (w - inset > inset + 1f) {
+                            drawLine(
+                                brush = lineGlintBrush,
+                                alpha = (0.70f + 0.30f * glow).coerceIn(0f, 1f),
+                                start = Offset(inset, glintY),
+                                end = Offset(glintEnd, glintY),
+                                strokeWidth = lineStrokePx + 0.3.dp.toPx() * glow
+                            )
+                        }
+                        drawRoundRect(
+                            brush = restingRimBrush,
+                            alpha = (1f - glow * 0.55f).coerceIn(0f, 1f),
+                            cornerRadius = cr,
+                            style = restingStroke
+                        )
+                        if (glow > 0.01f) {
+                            drawRoundRect(
+                                brush = activeRimBrush,
+                                alpha = glow.coerceIn(0f, 1f),
+                                cornerRadius = cr,
+                                style = activeStroke
+                            )
+                        }
+                    }
                 }
             }
             .liquidGlassPulseOverlay(
@@ -904,9 +952,9 @@ private fun LiquidIconKey(
         modifier = modifier
             .liquidGlassJumpTransform(visualState)
             .shadow(
-                elevation = 6.dp,
+                elevation = 5.dp,
                 shape = shape,
-                spotColor = LiveRed.copy(alpha = 0.45f)
+                spotColor = LiveRed.copy(alpha = 0.40f)
             )
             .clip(shape)
             .background(
@@ -918,38 +966,64 @@ private fun LiquidIconKey(
                     }
                 )
             )
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                if (w <= 1f || h <= 1f) return@drawBehind
-                val glow = visualState.highlightFactor
-                val inset = min(10.dp.toPx(), w * 0.25f)
-                if (w - inset > inset + 1f) {
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                Color.Transparent,
-                                HighlightWhite.copy(alpha = (0.55f + 0.35f * glow).coerceIn(0f, 1f)),
-                                Color.Transparent
-                            )
-                        ),
-                        start = Offset(inset, 1.dp.toPx()),
-                        end = Offset(max(w - inset, inset + 1f), 1.dp.toPx()),
-                        strokeWidth = 1.dp.toPx()
-                    )
+                if (w <= 1f || h <= 1f) {
+                    return@drawWithCache onDrawBehind {}
                 }
                 val r = 14.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            HighlightWhite.copy(alpha = (0.45f + 0.32f * glow).coerceIn(0f, 1f)),
-                            ChromaticCyanEdge.copy(alpha = 0.18f),
-                            LiveRed.copy(alpha = 0.75f)
-                        )
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = (0.9f + 0.35f * glow).dp.toPx())
+                val cr = CornerRadius(r, r)
+                val inset = min(10.dp.toPx(), w * 0.25f)
+                val glintY = 1.dp.toPx()
+                val glintEnd = max(w - inset, inset + 1f)
+                val glintStroke = 1.dp.toPx()
+                val lineGlintBrush = Brush.horizontalGradient(
+                    listOf(Color.Transparent, HighlightWhite.copy(alpha = 0.78f), Color.Transparent)
                 )
+                val restingRimBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        HighlightWhite.copy(alpha = 0.45f),
+                        ChromaticCyanEdge.copy(alpha = 0.18f),
+                        LiveRed.copy(alpha = 0.75f)
+                    )
+                )
+                val activeRimBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        HighlightWhite.copy(alpha = 0.77f),
+                        ChromaticCyanEdge.copy(alpha = 0.28f),
+                        LiveRed
+                    )
+                )
+                val restingStroke = Stroke(width = 0.9.dp.toPx())
+                val activeStroke = Stroke(width = 1.25.dp.toPx())
+
+                onDrawBehind {
+                    val glow = visualState.highlightFactor
+                    if (w - inset > inset + 1f) {
+                        drawLine(
+                            brush = lineGlintBrush,
+                            alpha = (0.70f + 0.30f * glow).coerceIn(0f, 1f),
+                            start = Offset(inset, glintY),
+                            end = Offset(glintEnd, glintY),
+                            strokeWidth = glintStroke
+                        )
+                    }
+                    drawRoundRect(
+                        brush = restingRimBrush,
+                        alpha = 1f - glow * 0.55f,
+                        cornerRadius = cr,
+                        style = restingStroke
+                    )
+                    if (glow > 0.01f) {
+                        drawRoundRect(
+                            brush = activeRimBrush,
+                            alpha = glow.coerceIn(0f, 1f),
+                            cornerRadius = cr,
+                            style = activeStroke
+                        )
+                    }
+                }
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
@@ -1015,20 +1089,42 @@ private fun LiquidKeySmall(
                 .size(36.dp)
                 .clip(shape)
                 .background(Brush.verticalGradient(listOf(Color(0xD91A1A22), Color(0xEE09090D))))
-                .drawBehind {
-                    val glow = visualState.highlightFactor
+                .drawWithCache {
                     val r = 12.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                HighlightWhite.copy(alpha = (0.42f + 0.35f * glow).coerceIn(0f, 1f)),
-                                ChromaticCyanEdge.copy(alpha = 0.22f),
-                                Crimson.copy(alpha = (0.45f + 0.35f * glow).coerceIn(0f, 1f))
-                            )
-                        ),
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = (0.9f + 0.3f * glow).dp.toPx())
+                    val cr = CornerRadius(r, r)
+                    val restingRimBrush = Brush.verticalGradient(
+                        listOf(
+                            HighlightWhite.copy(alpha = 0.42f),
+                            ChromaticCyanEdge.copy(alpha = 0.22f),
+                            Crimson.copy(alpha = 0.45f)
+                        )
                     )
+                    val activeRimBrush = Brush.verticalGradient(
+                        listOf(
+                            HighlightWhite.copy(alpha = 0.77f),
+                            ChromaticCyanEdge.copy(alpha = 0.30f),
+                            Crimson.copy(alpha = 0.80f)
+                        )
+                    )
+                    val restingStroke = Stroke(width = 0.9.dp.toPx())
+                    val activeStroke = Stroke(width = 1.2.dp.toPx())
+                    onDrawBehind {
+                        val glow = visualState.highlightFactor
+                        drawRoundRect(
+                            brush = restingRimBrush,
+                            alpha = 1f - glow * 0.55f,
+                            cornerRadius = cr,
+                            style = restingStroke
+                        )
+                        if (glow > 0.01f) {
+                            drawRoundRect(
+                                brush = activeRimBrush,
+                                alpha = glow.coerceIn(0f, 1f),
+                                cornerRadius = cr,
+                                style = activeStroke
+                            )
+                        }
+                    }
                 }
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
