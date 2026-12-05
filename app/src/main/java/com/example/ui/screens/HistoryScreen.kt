@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -315,7 +316,8 @@ fun HistoryScreen(
                         sharedScope = sharedScope,
                         visibilityScope = screenVisibilityScope,
                         clipShape = RoundedCornerShape(22.dp),
-                        zIndexInOverlay = 1.2f
+                        zIndexInOverlay = 1.2f,
+                        useCropScaleToBounds = true
                     )
             ) {
                 AnimatedContent(
@@ -422,7 +424,8 @@ fun HistoryScreen(
                                                 sharedScope = sharedScope,
                                                 visibilityScope = screenVisibilityScope,
                                                 clipShape = RoundedCornerShape(20.dp),
-                                                zIndexInOverlay = 1f
+                                                zIndexInOverlay = 1f,
+                                                useCropScaleToBounds = true
                                             )
                                         } else {
                                             base.graphicsLayer {
@@ -477,11 +480,18 @@ private fun HistoryEntryCard(
         jumpHeightDp = 3.0f,
         jumpExpandScale = 1.022f
     )
-    val restoreNudgeState = animateFloatAsState(
-        targetValue = if (visualState.isPressedState && !visualState.reducedMotion) -2.5f else 0f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
-        label = "HistoryRestoreArrowNudge"
-    )
+    val restoreNudge = remember { Animatable(0f) }
+    val entryPressed = visualState.isPressedState
+    LaunchedEffect(entryPressed, visualState.reducedMotion) {
+        if (visualState.reducedMotion) {
+            restoreNudge.snapTo(0f)
+        } else {
+            restoreNudge.animateTo(
+                targetValue = if (entryPressed) -2.5f else 0f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh)
+            )
+        }
+    }
 
     val timeLabel = remember(entry.id) {
         SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.id))
@@ -503,11 +513,11 @@ private fun HistoryEntryCard(
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
                     cornerRadius = 20.dp,
-                    pulseColor = LiveRed
+                    pulseColor = RootLightRed
                 )
                 .liquidGlassClickable(
                     interactionSource = visualState.interactionSource,
-                    indication = ripple(color = LiveRed),
+                    indication = ripple(color = RootLightRed),
                     role = Role.Button,
                     tapHapticType = HapticEventType.SELECTION,
                     visualState = visualState,
@@ -577,8 +587,8 @@ private fun HistoryEntryCard(
                                 .graphicsLayer {
                                     scaleX = visualState.iconScale
                                     scaleY = visualState.iconScale
-                                    translationX = restoreNudgeState.value.dp.toPx()
-                                    translationY = restoreNudgeState.value.dp.toPx()
+                                    translationX = restoreNudge.value.dp.toPx()
+                                    translationY = restoreNudge.value.dp.toPx()
                                 }
                         )
                     }

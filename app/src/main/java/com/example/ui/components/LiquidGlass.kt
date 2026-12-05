@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -216,17 +217,15 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         float2 worldBase = fragCoord + uOffsetInRoot;
         float2 rootRes = max(uRootRes, size);
 
-        // Refracted backdrop sampling: 2-tap spectral dispersion along curved bezel/corners
+        // Refracted backdrop sampling concentrated in curved lens bezel/corner zone;
+        // translucent obsidian interior lets real AmoledRedAtmosphereBackground shine through at zero shader cost
         float3 refractedBg = float3(0.0);
-        if (warpWeight > 0.006) {
+        if (warpWeight > 0.012) {
             float2 tang = float2(-n.y, n.x) * cornerLensBoost * bevelCurve * 6.5;
             float2 refractOffset = -n * (warpWeight * rimBand * 1.45) + tang;
             float3 sHi = sampleRootsAtmosphere(worldBase + refractOffset * 1.32, rootRes, uParallaxY, uTime);
             float3 sLo = sampleRootsAtmosphere(worldBase + refractOffset * 0.68, rootRes, uParallaxY, uTime);
             refractedBg = float3(sHi.r, 0.5 * (sHi.g + sLo.g), sLo.b) * (0.48 + 0.62 * warpWeight);
-        } else {
-            // Clear optical obsidian center keeps typography crisp while letting atmospheric roots show faintly
-            refractedBg = sampleRootsAtmosphere(worldBase, rootRes, uParallaxY, uTime) * 0.16;
         }
 
         // Shape-responsive prism dispersion iridescence without expensive atan()
@@ -236,14 +235,15 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         float prismWave = 0.5 + 0.5 * (sin2 * cos(phi) + cos2 * sin(phi));
 
         float3 white = float3(1.0, 1.0, 1.0);
+        float3 lightRed = float3(1.0, 0.36, 0.49);
         float3 liveRed = float3(1.0, 0.09, 0.267);
         float3 crimson = float3(0.69, 0.0, 0.125);
         float3 iceCyan = float3(0.49, 0.83, 0.99);
 
         float3 dispersionTint = mix(iceCyan * 0.72, liveRed, prismWave * 0.72 + 0.18 * uHighlight);
-        float3 rimColor = mix(white * 0.92, mix(crimson, liveRed, 0.45 + 0.55 * uHighlight), prismWave * 0.65);
+        float3 rimColor = mix(white * 0.86, mix(crimson, liveRed, 0.45 + 0.55 * uHighlight), prismWave * 0.68);
 
-        // Specular touch & jump highlight response
+        // Specular touch & jump highlight response (cohesive soft light-red tint instead of harsh white flash)
         float2 uv = fragCoord / size;
         float2 touchNorm = uTouch / size;
         float aspect = size.x / max(size.y, 1.0);
@@ -251,25 +251,25 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         float distTouchSq = dot(delta, delta);
         float touchSpec = exp(-distTouchSq * (5.2 - uTouchGlow * 2.0));
 
-        float topSpec = (1.0 - smoothstep(0.0, 0.38, uv.y)) * (0.045 + 0.04 * uPressJump);
+        float topSpec = (1.0 - smoothstep(0.0, 0.36, uv.y)) * (0.040 + 0.035 * uPressJump);
         float3 col = float3(0.008, 0.008, 0.012);
         col += refractedBg;
         col += white * topSpec;
 
-        float touchAlpha = (0.09 + 0.22 * uTouchGlow + 0.10 * uPressJump) * touchSpec;
-        col += mix(white, liveRed, 0.25 + 0.30 * uHighlight) * touchAlpha;
+        float touchAlpha = (0.07 + 0.20 * uTouchGlow + 0.09 * uPressJump) * touchSpec;
+        col += mix(lightRed, liveRed, 0.28 + 0.32 * uHighlight) * touchAlpha;
 
         // Prism edge refraction caustic + chromatic corner dispersion
-        float prismCausticStrength = (0.07 + 0.12 * cornerLensBoost + 0.11 * uPressJump) * innerCaustic;
+        float prismCausticStrength = (0.065 + 0.11 * cornerLensBoost + 0.10 * uPressJump) * innerCaustic;
         col += dispersionTint * prismCausticStrength;
 
-        float edgeHighlight = bevelSharp * (0.14 + 0.13 * uHighlight + 0.16 * uTouchGlow * touchSpec + 0.12 * uPressJump);
+        float edgeHighlight = bevelSharp * (0.13 + 0.12 * uHighlight + 0.14 * uTouchGlow * touchSpec + 0.11 * uPressJump);
         col += rimColor * edgeHighlight;
 
         float outAlpha = clamp(
-            0.70 + 0.12 * bevelCurve + 0.14 * edgeHighlight + 0.10 * touchAlpha,
-            0.68,
-            0.94
+            0.66 + 0.14 * bevelCurve + 0.14 * edgeHighlight + 0.08 * touchAlpha,
+            0.66,
+            0.92
         );
         return half4(col * outAlpha, outAlpha);
     }
@@ -879,8 +879,8 @@ private fun DrawScope.drawFallbackTouchGlow(
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                HighlightWhite.copy(alpha = (0.06f + 0.18f * touchGlow + 0.06f * highlightFactor).coerceIn(0f, 1f)),
-                LiveRed.copy(alpha = (0.05f + 0.10f * touchGlow + 0.08f * highlightFactor).coerceIn(0f, 1f)),
+                RootLightRed.copy(alpha = (0.06f + 0.18f * touchGlow + 0.06f * highlightFactor).coerceIn(0f, 1f)),
+                LiveRed.copy(alpha = (0.04f + 0.10f * touchGlow + 0.07f * highlightFactor).coerceIn(0f, 1f)),
                 Color.Transparent
             ),
             center = touchPos,
@@ -1050,7 +1050,7 @@ fun LiquidCircularPlayButton(
                     .liquidGlassClickable(
                         enabled = enabled,
                         interactionSource = visualState.interactionSource,
-                        indication = ripple(bounded = true, color = LiveRed),
+                        indication = ripple(bounded = true, color = RootLightRed),
                         role = Role.Button,
                         tapHapticType = null, // CALCULATION_SUCCESS telemetry emitted once by ViewModel
                         visualState = visualState,
@@ -1074,7 +1074,7 @@ fun LiquidCircularPlayButton(
                         )
                         val coreRedGlowBrush = Brush.radialGradient(
                             colors = listOf(
-                                LiveRed.copy(alpha = 0.42f),
+                                LiveRed.copy(alpha = 0.40f),
                                 Crimson.copy(alpha = 0.22f),
                                 Color.Transparent
                             ),
@@ -1083,42 +1083,52 @@ fun LiquidCircularPlayButton(
                         )
                         val topArcSpecBrush = Brush.verticalGradient(
                             colors = listOf(
-                                HighlightWhite.copy(alpha = 0.34f),
-                                HighlightWhite.copy(alpha = 0.06f),
+                                HighlightWhite.copy(alpha = 0.28f),
+                                HighlightWhite.copy(alpha = 0.04f),
                                 Color.Transparent
                             ),
                             startY = 0f,
-                            endY = (size.height * 0.54f).coerceAtLeast(1f)
+                            endY = (size.height * 0.48f).coerceAtLeast(1f)
+                        )
+                        // Cached unit-space specular spotlight -> zero per-frame Brush allocation on press
+                        val specUnitBrush = Brush.radialGradient(
+                            colors = listOf(
+                                RootLightRed.copy(alpha = 0.34f),
+                                LiveRed.copy(alpha = 0.18f),
+                                Color.Transparent
+                            ),
+                            center = Offset.Zero,
+                            radius = 1f
                         )
                         val innerChromaticRingBrush = Brush.linearGradient(
                             colors = listOf(
-                                ChromaticCyanEdge.copy(alpha = 0.42f),
+                                ChromaticCyanEdge.copy(alpha = 0.36f),
                                 Color.Transparent,
-                                LiveRed.copy(alpha = 0.36f)
+                                LiveRed.copy(alpha = 0.34f)
                             )
                         )
                         val activeSweepRimBrush = Brush.sweepGradient(
                             colors = listOf(
-                                HighlightWhite.copy(alpha = 0.92f),
-                                LiveRed.copy(alpha = 0.88f),
-                                DeepRed.copy(alpha = 0.38f),
-                                ChromaticCyanEdge.copy(alpha = 0.52f),
-                                HighlightWhite.copy(alpha = 0.92f)
+                                HighlightWhite.copy(alpha = 0.84f),
+                                LiveRed.copy(alpha = 0.86f),
+                                DeepRed.copy(alpha = 0.40f),
+                                ChromaticCyanEdge.copy(alpha = 0.46f),
+                                HighlightWhite.copy(alpha = 0.84f)
                             ),
                             center = c
                         )
                         val disabledRimBrush = Brush.sweepGradient(
                             colors = listOf(
-                                SecondaryText.copy(alpha = 0.28f),
-                                MutedText.copy(alpha = 0.16f),
+                                SecondaryText.copy(alpha = 0.26f),
+                                MutedText.copy(alpha = 0.14f),
                                 SecondaryText.copy(alpha = 0.20f),
-                                MutedText.copy(alpha = 0.16f),
-                                SecondaryText.copy(alpha = 0.28f)
+                                MutedText.copy(alpha = 0.14f),
+                                SecondaryText.copy(alpha = 0.26f)
                             ),
                             center = c
                         )
                         val enabledPlayFillBrush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFF5277), LiveRed, Crimson)
+                            colors = listOf(RootLightRed, LiveRed, Crimson)
                         )
                         val disabledPlayFillBrush = Brush.verticalGradient(
                             colors = listOf(
@@ -1128,17 +1138,18 @@ fun LiquidCircularPlayButton(
                             )
                         )
                         val enabledPlayEdgeBrush = Brush.verticalGradient(
-                            colors = listOf(HighlightWhite.copy(alpha = 0.92f), LiveRed.copy(alpha = 0.65f))
+                            colors = listOf(HighlightWhite.copy(alpha = 0.88f), LiveRed.copy(alpha = 0.62f))
                         )
                         val disabledPlayEdgeBrush = Brush.verticalGradient(
-                            colors = listOf(HighlightWhite.copy(alpha = 0.25f), Color.Transparent)
+                            colors = listOf(HighlightWhite.copy(alpha = 0.24f), Color.Transparent)
                         )
                         val innerRingRadius = (r - 2.2.dp.toPx()).coerceAtLeast(1f)
-                        val rimRadius = (r - 0.9.dp.toPx()).coerceAtLeast(1f)
-                        val innerRingStroke = Stroke(width = 0.95.dp.toPx())
-                        val rimStrokeBasePx = 1.25.dp.toPx()
-                        val playOutlineStroke = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round)
-                        val glowStrokePx = 4.2.dp.toPx()
+                        val rimRadius = (r - 0.85.dp.toPx()).coerceAtLeast(1f)
+                        val innerRingStroke = Stroke(width = 0.9.dp.toPx())
+                        val rimStrokeBasePx = 1.1.dp.toPx()
+                        val playOutlineStroke = Stroke(width = 0.95.dp.toPx(), join = StrokeJoin.Round)
+                        val glowStrokePx = 3.8.dp.toPx()
+                        val specR = (r * 0.72f).coerceAtLeast(1f)
 
                         onDrawBehind {
                             val enabledFactor = enabledAnim.value.coerceIn(0f, 1f)
@@ -1152,7 +1163,7 @@ fun LiquidCircularPlayButton(
                                 drawCircle(brush = enabledBaseBrush, alpha = enabledFactor, radius = r, center = c)
                                 drawCircle(
                                     brush = coreRedGlowBrush,
-                                    alpha = ((0.60f + 0.40f * touchGlow) * enabledFactor).coerceIn(0f, 1f),
+                                    alpha = ((0.58f + 0.38f * touchGlow) * enabledFactor).coerceIn(0f, 1f),
                                     radius = r * 0.92f,
                                     center = c
                                 )
@@ -1160,38 +1171,35 @@ fun LiquidCircularPlayButton(
 
                             drawCircle(
                                 brush = topArcSpecBrush,
-                                alpha = (0.50f + 0.30f * enabledFactor + 0.30f * touchGlow).coerceIn(0f, 1f),
+                                alpha = (0.48f + 0.28f * enabledFactor + 0.24f * touchGlow).coerceIn(0f, 1f),
                                 radius = r * 0.94f,
                                 center = c
                             )
 
                             if (touchGlow > 0.02f) {
-                                val specR = (r * 0.72f).coerceAtLeast(1f)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            HighlightWhite.copy(alpha = (0.36f * touchGlow).coerceIn(0f, 1f)),
-                                            LiveRed.copy(alpha = (0.20f * touchGlow * enabledFactor).coerceIn(0f, 1f)),
-                                            Color.Transparent
-                                        ),
-                                        center = activeSpecular,
-                                        radius = specR
-                                    ),
-                                    radius = specR,
-                                    center = activeSpecular
-                                )
+                                withTransform({
+                                    translate(left = activeSpecular.x, top = activeSpecular.y)
+                                    scale(scaleX = specR, scaleY = specR, pivot = Offset.Zero)
+                                }) {
+                                    drawCircle(
+                                        brush = specUnitBrush,
+                                        alpha = touchGlow.coerceIn(0f, 1f),
+                                        radius = 1f,
+                                        center = Offset.Zero
+                                    )
+                                }
                             }
 
                             drawCircle(
                                 brush = innerChromaticRingBrush,
-                                alpha = (0.55f + 0.35f * jumpBoost + 0.15f * enabledFactor).coerceIn(0f, 1f),
+                                alpha = (0.52f + 0.32f * jumpBoost + 0.14f * enabledFactor).coerceIn(0f, 1f),
                                 radius = innerRingRadius,
                                 center = c,
                                 style = innerRingStroke
                             )
 
                             rotate(degrees = rimAngle + 28f * touchGlow, pivot = c) {
-                                val rimStroke = Stroke(width = rimStrokeBasePx + 0.45f * touchGlow * rimStrokeBasePx)
+                                val rimStroke = Stroke(width = rimStrokeBasePx + 0.42f * touchGlow * rimStrokeBasePx)
                                 if (enabledFactor < 0.99f) {
                                     drawCircle(
                                         brush = disabledRimBrush,
@@ -1214,30 +1222,30 @@ fun LiquidCircularPlayButton(
 
                             val lp = visualState.longPressPulse
                             if (lp > 0.01f && lp < 0.99f) {
-                                val innerAlpha = (1f - lp) * 0.55f
+                                val innerAlpha = (1f - lp) * 0.50f
                                 val waveRadius = (r * (0.2f + 0.8f * lp)).coerceAtLeast(1f)
                                 drawCircle(
-                                    color = HighlightWhite.copy(alpha = innerAlpha * 0.45f),
+                                    color = RootLightRed.copy(alpha = innerAlpha * 0.48f),
                                     radius = waveRadius,
                                     center = c
                                 )
                             }
 
-                            // Sculpted Luminous Red Play Triangle Icon synced with press-and-jump iconScale
-                            val iconRadius = r * 0.39f * visualState.iconScale
-                            val pressNudge = 1.2.dp.toPx() * (touchGlow + lp * 0.6f)
-                            val shiftX = iconRadius * 0.14f + pressNudge
+                            // Optically centered luminous Play triangle balanced at geometric centroid +0.08r
+                            val iconRadius = r * 0.38f * visualState.iconScale
+                            val pressNudge = 0.9.dp.toPx() * (touchGlow + lp * 0.5f)
+                            val shiftX = iconRadius * 0.08f + pressNudge
                             reusablePlayPath.reset()
-                            reusablePlayPath.moveTo(c.x - iconRadius * 0.58f + shiftX, c.y - iconRadius * 0.74f)
-                            reusablePlayPath.lineTo(c.x + iconRadius * 0.92f + shiftX, c.y)
-                            reusablePlayPath.lineTo(c.x - iconRadius * 0.58f + shiftX, c.y + iconRadius * 0.74f)
+                            reusablePlayPath.moveTo(c.x - iconRadius * 0.52f + shiftX, c.y - iconRadius * 0.68f)
+                            reusablePlayPath.lineTo(c.x + iconRadius * 0.72f + shiftX, c.y)
+                            reusablePlayPath.lineTo(c.x - iconRadius * 0.52f + shiftX, c.y + iconRadius * 0.68f)
                             reusablePlayPath.close()
 
                             if (enabledFactor > 0.01f) {
                                 drawPath(
                                     path = reusablePlayPath,
-                                    color = LiveRed.copy(alpha = ((0.36f + 0.28f * touchGlow) * enabledFactor).coerceIn(0f, 1f)),
-                                    style = Stroke(width = glowStrokePx * (1f + 0.3f * touchGlow), join = StrokeJoin.Round)
+                                    color = LiveRed.copy(alpha = ((0.34f + 0.26f * touchGlow) * enabledFactor).coerceIn(0f, 1f)),
+                                    style = Stroke(width = glowStrokePx * (1f + 0.25f * touchGlow), join = StrokeJoin.Round)
                                 )
                             }
 

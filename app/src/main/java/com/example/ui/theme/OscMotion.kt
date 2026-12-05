@@ -417,17 +417,18 @@ fun Modifier.oscSharedBounds(
     visibilityScope: AnimatedVisibilityScope?,
     clipShape: Shape? = null,
     zIndexInOverlay: Float = 0f,
-    useScaleToBounds: Boolean = false
+    useScaleToBounds: Boolean = false,
+    useCropScaleToBounds: Boolean = false
 ): Modifier {
     if (sharedScope == null || visibilityScope == null) return this
     val reducedMotion = LocalReducedMotion.current
     val boundsTransform = remember(reducedMotion) { OscMotion.boundsTransform(reducedMotion) }
     return with(sharedScope) {
         val state = rememberSharedContentState(key = key)
-        val resizeMode = if (useScaleToBounds) {
-            SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Fit, Alignment.Center)
-        } else {
-            SharedTransitionScope.ResizeMode.RemeasureToBounds
+        val resizeMode = when {
+            useCropScaleToBounds -> SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.TopCenter)
+            useScaleToBounds -> SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Fit, Alignment.Center)
+            else -> SharedTransitionScope.ResizeMode.RemeasureToBounds
         }
         if (clipShape != null) {
             this@oscSharedBounds.sharedBounds(

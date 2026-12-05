@@ -762,7 +762,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `results screen places binary punch card first and radar panel in lower slot across modes`() {
+    fun `results screen enforces exact section order 1 to 4 and redesigned binary punch card across modes`() {
         val vm = FireControlViewModel(app)
         composeRule.setContent {
             MyApplicationTheme {
@@ -770,22 +770,38 @@ class ExampleRobolectricTest {
             }
         }
 
-        // MK6: Binary Punch Card (5x13 matrix) appears first above Radar
+        // MK6: 1. Binary Punch Card -> 2. Mission Timing -> 3. Mechanical Adjustment -> 4. TNT Munitions -> Radar -> Telemetry
         composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(ScreenMode.RESULTS, vm.uiState.value.screenMode)
 
-        composeRule.onNodeWithTag("binary_punch_card_panel").assertIsDisplayed()
-        val punchCardY = composeRule.onNodeWithTag("binary_punch_card_panel").fetchSemanticsNode().positionInRoot.y
+        // Measure all vertical positions at the same scroll offset before scrolling sections into view
+        val punchY = composeRule.onNodeWithTag("binary_punch_card_panel").assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        val timingY = composeRule.onNodeWithTag("mission_timing_panel").fetchSemanticsNode().positionInRoot.y
+        val mechY = composeRule.onNodeWithTag("mechanical_adjustments_panel").fetchSemanticsNode().positionInRoot.y
+        val tntY = composeRule.onNodeWithTag("tnt_munitions_panel").fetchSemanticsNode().positionInRoot.y
         val radarY = composeRule.onNodeWithTag("radar_alignment_panel").fetchSemanticsNode().positionInRoot.y
-        assertTrue(
-            "Binary Punch Card top ($punchCardY) must be strictly above Radar top ($radarY)",
-            punchCardY < radarY && radarY > punchCardY + 100f
-        )
-        composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("AZIMUTH & TRAJECTORY RADAR").assertIsDisplayed()
+        val telemetryY = composeRule.onNodeWithTag("telemetry_panel").fetchSemanticsNode().positionInRoot.y
 
-        // SFC mode: Binary Punch Card (Dual-Channel Terminal) also appears first above Radar
+        assertTrue("1. Binary Punch Card ($punchY) must be above 2. Mission Timing ($timingY)", punchY < timingY)
+        assertTrue("2. Mission Timing ($timingY) must be above 3. Mechanical Adjustments ($mechY)", timingY < mechY)
+        assertTrue("3. Mechanical Adjustments ($mechY) must be above 4. TNT Munitions ($tntY)", mechY < tntY)
+        assertTrue("4. TNT Munitions ($tntY) must be above Radar ($radarY)", tntY < radarY)
+        assertTrue("Radar ($radarY) must be above Telemetry ($telemetryY)", radarY < telemetryY)
+
+        composeRule.onNodeWithTag("mission_timing_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mechanical_adjustments_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tnt_munitions_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("telemetry_panel").performScrollTo().assertIsDisplayed()
+
+        // Verify redesigned MK6 Binary Punch Card bank headers & telemetry footer
+        composeRule.onNodeWithTag("binary_punch_card_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("CZ").assertIsDisplayed()
+        composeRule.onNodeWithText("KEY").assertIsDisplayed()
+        composeRule.onNodeWithText("NODES ").assertIsDisplayed()
+
+        // SFC mode: 1. Dual-Channel Terminal -> 2. Mission Timing -> 4. TNT Munitions -> Radar
         composeRule.onNodeWithTag("back_to_inputs_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_SFC.id}").performScrollTo().performClick()
@@ -793,12 +809,20 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("calculate_play_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        val sfcPunchY = composeRule.onNodeWithTag("binary_punch_card_panel").fetchSemanticsNode().positionInRoot.y
+        val sfcPunchY = composeRule.onNodeWithTag("binary_punch_card_panel").assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        val sfcTimingY = composeRule.onNodeWithTag("mission_timing_panel").fetchSemanticsNode().positionInRoot.y
+        composeRule.onNodeWithTag("mechanical_adjustments_panel").assertDoesNotExist()
+        val sfcTntY = composeRule.onNodeWithTag("tnt_munitions_panel").fetchSemanticsNode().positionInRoot.y
         val sfcRadarY = composeRule.onNodeWithTag("radar_alignment_panel").fetchSemanticsNode().positionInRoot.y
-        assertTrue(
-            "SFC Dual-Channel Terminal ($sfcPunchY) must appear above Radar ($sfcRadarY)",
-            sfcPunchY < sfcRadarY && sfcRadarY > sfcPunchY + 100f
-        )
+
+        assertTrue("SFC Dual-Channel Terminal ($sfcPunchY) must appear above Mission Timing ($sfcTimingY)", sfcPunchY < sfcTimingY)
+        assertTrue("SFC Mission Timing ($sfcTimingY) must appear above TNT Munitions ($sfcTntY)", sfcTimingY < sfcTntY)
+        assertTrue("SFC TNT Munitions ($sfcTntY) must appear above Radar ($sfcRadarY)", sfcTntY < sfcRadarY)
+
+        composeRule.onNodeWithText("ORANGE:", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("BLUE:", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("mission_timing_panel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tnt_munitions_panel").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
     }
 

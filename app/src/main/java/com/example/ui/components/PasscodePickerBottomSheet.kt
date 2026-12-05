@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,14 +33,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -50,8 +53,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.example.domain.ValidPasscodes
 import com.example.ui.haptics.HapticEventType
 import com.example.ui.haptics.liquidGlassClickable
@@ -76,7 +79,8 @@ fun PasscodePickerBottomSheet(
     val passcodes = remember { ValidPasscodes.LIST.sorted() }
 
     val sheetTransition = updateTransition(targetState = isVisible, label = "PasscodeContainerTransform")
-    val morphProgressRaw by sheetTransition.animateFloat(
+    // Hold as State<Float> without delegation so reading inside graphicsLayer / drawWithCache never recomposes!
+    val morphProgressState = sheetTransition.animateFloat(
         transitionSpec = {
             if (reducedMotion) {
                 tween(durationMillis = 90)
@@ -89,10 +93,14 @@ fun PasscodePickerBottomSheet(
         label = "PasscodeSheetMorphProgress"
     ) { visible -> if (visible) 1f else 0f }
 
-    val shouldRender = isVisible ||
-        sheetTransition.currentState ||
-        sheetTransition.targetState ||
-        morphProgressRaw > 0.005f
+    val shouldRender by remember {
+        derivedStateOf {
+            isVisible ||
+                sheetTransition.currentState ||
+                sheetTransition.targetState ||
+                morphProgressState.value > 0.005f
+        }
+    }
 
     BackHandler(enabled = isVisible) {
         onDismiss()
@@ -101,6 +109,9 @@ fun PasscodePickerBottomSheet(
     if (!shouldRender) return
 
     var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    val sheetShape = remember {
+        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -109,14 +120,16 @@ fun PasscodePickerBottomSheet(
                 overlayOriginInRoot = coords.positionInRoot()
             }
     ) {
-        val p = morphProgressRaw.coerceIn(0f, 1f)
-        val scrimAlpha = 0.78f * p
-
-        // Coordinated backdrop scrim
+        // Coordinated backdrop scrim — zero recomposition via drawBehind reading State
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AmoledBlack.copy(alpha = scrimAlpha))
+                .drawBehind {
+                    val p = morphProgressState.value.coerceIn(0f, 1f)
+                    if (p > 0.004f) {
+                        drawRect(AmoledBlack.copy(alpha = 0.78f * p))
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -131,124 +144,138 @@ fun PasscodePickerBottomSheet(
             .coerceIn(180.dp, availableSafeHeight)
         val targetTop = (maxHeight - targetHeight).coerceAtLeast(safeTopDp)
 
-        // Derive starting geometry from triggering CODE pill bounds (or bottom-center fallback)
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+        val targetLeftPx = with(density) { targetLeft.toPx() }
+        val targetTopPx = with(density) { targetTop.toPx() }
+        val targetWidthPx = with(density) { targetWidth.toPx() }.coerceAtLeast(1f)
+        val targetHeightPx = with(density) { targetHeight.toPx() }.coerceAtLeast(1f)
+        val targetCenterX = targetLeftPx + targetWidthPx * 0.5f
+        val targetCenterY = targetTopPx + targetHeightPx * 0.5f
+
         val anchor = sourceBoundsInRoot
         val hasValidAnchor = !reducedMotion &&
             anchor != null &&
             anchor.width > 4f &&
             anchor.height > 4f
 
-        val startLeft: androidx.compose.ui.unit.Dp
-        val startTop: androidx.compose.ui.unit.Dp
-        val startWidth: androidx.compose.ui.unit.Dp
-        val startHeight: androidx.compose.ui.unit.Dp
+        val startLeftPx: Float
+        val startTopPx: Float
+        val startWidthPx: Float
+        val startHeightPx: Float
         if (hasValidAnchor) {
             val validAnchor = anchor!!
-            with(density) {
-                val localLeftPx = (validAnchor.left - overlayOriginInRoot.x)
-                    .coerceIn(0f, maxWidth.toPx() - 40f)
-                val localTopPx = (validAnchor.top - overlayOriginInRoot.y)
-                    .coerceIn(0f, maxHeight.toPx() - 32f)
-                startLeft = localLeftPx.toDp()
-                startTop = localTopPx.toDp()
-                startWidth = validAnchor.width.coerceAtLeast(48f).toDp()
-                startHeight = validAnchor.height.coerceAtLeast(32f).toDp()
-            }
+            startLeftPx = (validAnchor.left - overlayOriginInRoot.x)
+                .coerceIn(0f, (maxWidthPx - 40f).coerceAtLeast(0f))
+            startTopPx = (validAnchor.top - overlayOriginInRoot.y)
+                .coerceIn(0f, (maxHeightPx - 32f).coerceAtLeast(0f))
+            startWidthPx = validAnchor.width.coerceAtLeast(with(density) { 48.dp.toPx() })
+            startHeightPx = validAnchor.height.coerceAtLeast(with(density) { 32.dp.toPx() })
         } else if (reducedMotion) {
-            startLeft = targetLeft
-            startTop = targetTop
-            startWidth = targetWidth
-            startHeight = targetHeight
+            startLeftPx = targetLeftPx
+            startTopPx = targetTopPx
+            startWidthPx = targetWidthPx
+            startHeightPx = targetHeightPx
         } else {
-            startWidth = (targetWidth * 0.78f).coerceAtLeast(120.dp)
-            startHeight = 48.dp
-            startLeft = targetLeft + (targetWidth - startWidth) / 2f
-            startTop = (maxHeight - 56.dp).coerceAtLeast(0.dp)
+            startWidthPx = (targetWidthPx * 0.78f).coerceAtLeast(with(density) { 120.dp.toPx() })
+            startHeightPx = with(density) { 48.dp.toPx() }
+            startLeftPx = targetLeftPx + (targetWidthPx - startWidthPx) * 0.5f
+            startTopPx = (maxHeightPx - with(density) { 56.dp.toPx() }).coerceAtLeast(0f)
         }
 
-        val currentLeft = lerp(startLeft, targetLeft, p)
-        val currentTop = lerp(startTop, targetTop, p)
-        val currentWidth = lerp(startWidth, targetWidth, p).coerceAtLeast(32.dp)
-        val currentHeight = lerp(startHeight, targetHeight, p).coerceAtLeast(32.dp)
+        val startCenterX = startLeftPx + startWidthPx * 0.5f
+        val startCenterY = startTopPx + startHeightPx * 0.5f
+        val minScaleX = (startWidthPx / targetWidthPx).coerceIn(0.10f, 1f)
+        val minScaleY = (startHeightPx / targetHeightPx).coerceIn(0.08f, 1f)
 
-        val topCorner = if (reducedMotion) 28.dp else lerp(22.dp, 28.dp, p)
-        val bottomCorner = if (reducedMotion) 0.dp else lerp(22.dp, 0.dp, p)
-        val sheetShape = RoundedCornerShape(
-            topStart = topCorner,
-            topEnd = topCorner,
-            bottomStart = bottomCorner,
-            bottomEnd = bottomCorner
-        )
-        val contentAlpha = if (reducedMotion) p else ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
-        val anchorKeyAlpha = if (reducedMotion || !hasValidAnchor) 0f else (1f - (p / 0.45f)).coerceIn(0f, 1f)
-
+        // Single target-size layout transform driven cleanly by graphicsLayer — ZERO per-frame LazyGrid relayout!
         Box(
             modifier = Modifier
-                .offset {
-                    with(density) {
-                        IntOffset(currentLeft.toPx().roundToInt(), currentTop.toPx().roundToInt())
-                    }
-                }
-                .size(width = currentWidth, height = currentHeight)
+                .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
+                .size(width = targetWidth, height = targetHeight)
                 .testTag("passcode_drawer")
-                .shadow(
-                    elevation = (8f + 32f * p).dp,
-                    shape = sheetShape,
-                    ambientColor = AmoledBlack,
-                    spotColor = LiveRed.copy(alpha = 0.7f * p)
-                )
-                .clip(sheetShape)
-                .background(
-                    Brush.verticalGradient(
+                .graphicsLayer {
+                    val p = morphProgressState.value.coerceIn(0f, 1f)
+                    if (!reducedMotion) {
+                        scaleX = lerp(minScaleX, 1f, p)
+                        scaleY = lerp(minScaleY, 1f, p)
+                        translationX = lerp(startCenterX - targetCenterX, 0f, p)
+                        translationY = lerp(startCenterY - targetCenterY, 0f, p)
+                    }
+                    alpha = if (reducedMotion) p else (p / 0.14f).coerceIn(0f, 1f)
+                    shadowElevation = (8f + 24f * p).dp.toPx()
+                    ambientShadowColor = AmoledBlack
+                    spotShadowColor = LiveRed.copy(alpha = 0.65f * p)
+                    shape = sheetShape
+                    clip = true
+                }
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 1f || h <= 1f) {
+                        return@drawWithCache onDrawBehind {}
+                    }
+                    val topR = 28.dp.toPx()
+                    val cr = CornerRadius(topR, topR)
+                    val bgBrush = Brush.verticalGradient(
                         colors = listOf(
                             Color(0xF2120408),
                             Color(0xF8080204),
                             Color(0xFF000000)
                         )
                     )
-                )
-                .drawBehind {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 1f || h <= 1f) return@drawBehind
-                    val glintX = w * (0.25f + 0.50f * p)
-                    val glowR = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                LiveRed.copy(alpha = 0.14f * p),
-                                HighlightWhite.copy(alpha = 0.05f * p),
-                                Color.Transparent
-                            ),
-                            center = Offset(glintX, h * 0.08f),
-                            radius = glowR
-                        ),
-                        radius = glowR,
-                        center = Offset(glintX, h * 0.08f)
-                    )
-                }
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.verticalGradient(
+                    val glowUnitBrush = Brush.radialGradient(
                         colors = listOf(
-                            HighlightWhite.copy(alpha = 0.6f),
-                            LiveRed.copy(alpha = 0.7f),
-                            if (p < 0.85f) LiveRed.copy(alpha = 0.45f * (1f - p)) else Color.Transparent
+                            RootLightRed.copy(alpha = 0.16f),
+                            LiveRed.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
+                    val glowR = (maxOf(w, h) * 0.65f).coerceAtLeast(1f)
+                    val borderBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            HighlightWhite.copy(alpha = 0.56f),
+                            RootLightRed.copy(alpha = 0.65f),
+                            Color.Transparent
                         )
-                    ),
-                    shape = sheetShape
-                )
+                    )
+                    val borderStroke = Stroke(width = 1.2.dp.toPx())
+                    onDrawBehind {
+                        val p = morphProgressState.value.coerceIn(0f, 1f)
+                        drawRoundRect(brush = bgBrush, cornerRadius = cr)
+                        val glintX = w * (0.25f + 0.50f * p)
+                        if (p > 0.01f) {
+                            withTransform({
+                                translate(left = glintX, top = h * 0.08f)
+                                scale(scaleX = glowR, scaleY = glowR, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = glowUnitBrush,
+                                    radius = 1f,
+                                    center = Offset.Zero,
+                                    alpha = p
+                                )
+                            }
+                        }
+                        drawRoundRect(brush = borderBrush, cornerRadius = cr, style = borderStroke)
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {} // Consume clicks inside transforming sheet
         ) {
-            // Pill-stage key bridge shown at start/end of container morph
-            if (anchorKeyAlpha > 0.02f) {
+            // Pill-stage key bridge smoothly faded out via graphicsLayer without recomposition
+            if (hasValidAnchor) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .graphicsLayer { alpha = anchorKeyAlpha },
+                        .graphicsLayer {
+                            val p = morphProgressState.value.coerceIn(0f, 1f)
+                            alpha = (1f - (p / 0.45f)).coerceIn(0f, 1f)
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -266,12 +293,13 @@ fun PasscodePickerBottomSheet(
                 }
             }
 
-            // Full drawer body smoothly fading & scaling in as container reaches full width
+            // Full drawer body smoothly fading in as sheet opens
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = contentAlpha
+                        val p = morphProgressState.value.coerceIn(0f, 1f)
+                        alpha = if (reducedMotion) p else ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
                     }
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(
@@ -352,17 +380,24 @@ fun PasscodePickerBottomSheet(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    // Unified Circular Optical Icon Button (same geometry, border, & press-jump as History/Play)
+                    // Unified Circular Optical Icon Button (zero-recomposition close spin)
                     LiquidCircularIconButton(
                         onClick = onDismiss,
                         diameter = 38.dp,
                         testTagName = "close_passcode_drawer"
                     ) { closeVisualState ->
-                        val closeRotationState = animateFloatAsState(
-                            targetValue = if (closeVisualState.isPressedState && !closeVisualState.reducedMotion) 18f else 0f,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
-                            label = "DrawerCloseRotation"
-                        )
+                        val closeRotation = remember { Animatable(0f) }
+                        val pressed = closeVisualState.isPressedState
+                        LaunchedEffect(pressed, closeVisualState.reducedMotion) {
+                            if (closeVisualState.reducedMotion) {
+                                closeRotation.snapTo(0f)
+                            } else {
+                                closeRotation.animateTo(
+                                    targetValue = if (pressed) 18f else 0f,
+                                    animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium)
+                                )
+                            }
+                        }
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close passcodes drawer",
@@ -372,7 +407,7 @@ fun PasscodePickerBottomSheet(
                                 .graphicsLayer {
                                     scaleX = closeVisualState.iconScale
                                     scaleY = closeVisualState.iconScale
-                                    rotationZ = closeRotationState.value
+                                    rotationZ = closeRotation.value
                                 }
                         )
                     }
@@ -420,12 +455,13 @@ private fun PasscodeCell(
         jumpHeightDp = 2.6f,
         jumpExpandScale = 1.032f
     )
-    val selFactorRaw by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring(),
-        label = "PasscodeCellSelection"
-    )
-    val sel = selFactorRaw.coerceIn(0f, 1f)
+    val selAnim = remember { Animatable(if (isSelected) 1f else 0f) }
+    LaunchedEffect(isSelected, reducedMotion) {
+        selAnim.animateTo(
+            targetValue = if (isSelected) 1f else 0f,
+            animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring()
+        )
+    }
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -435,54 +471,97 @@ private fun PasscodeCell(
             .minimumInteractiveComponentSize()
             .liquidGlassJumpTransform(visualState)
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        androidx.compose.ui.graphics.lerp(Color(0xD918181F), Color(0xE659081B), sel),
-                        androidx.compose.ui.graphics.lerp(Color(0xEB0C0C10), Color(0xF22B020B), sel)
-                    )
-                )
-            )
-            .drawBehind {
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                if (w <= 1f || h <= 1f) return@drawBehind
-                val r = 16.dp.toPx()
-                val pressGlow = visualState.highlightFactor
-                if (pressGlow > 0.01f) {
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                HighlightWhite.copy(alpha = (0.24f * pressGlow).coerceIn(0f, 1f)),
-                                LiveRed.copy(alpha = (0.18f * pressGlow).coerceIn(0f, 1f)),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.5f, h * 0.3f),
-                            radius = (w * 0.7f).coerceAtLeast(1f)
-                        ),
-                        cornerRadius = CornerRadius(r, r)
-                    )
+                if (w <= 1f || h <= 1f) {
+                    return@drawWithCache onDrawBehind {}
                 }
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            HighlightWhite.copy(alpha = (0.20f + 0.55f * sel + 0.20f * pressGlow).coerceIn(0f, 1f)),
-                            ChromaticCyanEdge.copy(alpha = (0.14f + 0.16f * pressGlow).coerceIn(0f, 1f)),
-                            androidx.compose.ui.graphics.lerp(Color(0x18FFFFFF), LiveRed, sel)
-                        )
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = (0.85f + 0.5f * sel + 0.35f * pressGlow).dp.toPx())
+                val r = 16.dp.toPx()
+                val cr = CornerRadius(r, r)
+                val restingFillBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xD918181F), Color(0xEB0C0C10))
                 )
+                val selectedFillBrush = Brush.verticalGradient(
+                    colors = listOf(Color(0xE659081B), Color(0xF22B020B))
+                )
+                val pressGlazeBrush = Brush.radialGradient(
+                    colors = listOf(
+                        RootLightRed.copy(alpha = 0.34f),
+                        LiveRed.copy(alpha = 0.18f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.5f, h * 0.35f),
+                    radius = (w * 0.72f).coerceAtLeast(1f)
+                )
+                val restingRimBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        HighlightWhite.copy(alpha = 0.20f),
+                        ChromaticCyanEdge.copy(alpha = 0.14f),
+                        Color(0x18FFFFFF)
+                    )
+                )
+                val selectedRimBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        RootLightRed.copy(alpha = 0.80f),
+                        LiveRed,
+                        Crimson
+                    )
+                )
+                val pressedRimBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        RootLightRed.copy(alpha = 0.88f),
+                        LiveRed.copy(alpha = 0.68f)
+                    )
+                )
+                val baseStrokePx = 0.85.dp.toPx()
+                val activeStrokePx = 1.3.dp.toPx()
+
+                onDrawBehind {
+                    val sel = selAnim.value.coerceIn(0f, 1f)
+                    val pressGlow = visualState.highlightFactor
+
+                    drawRoundRect(brush = restingFillBrush, cornerRadius = cr)
+                    if (sel > 0.01f) {
+                        drawRoundRect(brush = selectedFillBrush, alpha = sel, cornerRadius = cr)
+                    }
+                    if (pressGlow > 0.01f) {
+                        drawRoundRect(
+                            brush = pressGlazeBrush,
+                            alpha = pressGlow.coerceIn(0f, 1f),
+                            cornerRadius = cr
+                        )
+                    }
+
+                    val strokeWidth = baseStrokePx + (activeStrokePx - baseStrokePx) * maxOf(sel, pressGlow * 0.8f)
+                    val stroke = Stroke(width = strokeWidth)
+                    drawRoundRect(
+                        brush = restingRimBrush,
+                        alpha = 1f - sel * 0.7f,
+                        cornerRadius = cr,
+                        style = stroke
+                    )
+                    if (sel > 0.01f) {
+                        drawRoundRect(brush = selectedRimBrush, alpha = sel, cornerRadius = cr, style = stroke)
+                    }
+                    if (pressGlow > 0.01f) {
+                        drawRoundRect(
+                            brush = pressedRimBrush,
+                            alpha = (pressGlow * 0.82f).coerceIn(0f, 1f),
+                            cornerRadius = cr,
+                            style = stroke
+                        )
+                    }
+                }
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
                 cornerRadius = 16.dp,
-                pulseColor = LiveRed
+                pulseColor = RootLightRed
             )
             .liquidGlassClickable(
                 interactionSource = visualState.interactionSource,
-                indication = ripple(color = LiveRed),
+                indication = ripple(color = RootLightRed),
                 role = Role.Button,
                 tapHapticType = HapticEventType.SELECTION,
                 visualState = visualState,
@@ -519,7 +598,7 @@ private fun PasscodeCell(
                 text = passcode.toString(),
                 style = OscTextStyles.NumericInput,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected || visualState.isPressedState) HighlightWhite else SecondaryText,
+                color = if (isSelected) HighlightWhite else Color(0xFFD0D0DC),
                 textAlign = TextAlign.Center
             )
         }

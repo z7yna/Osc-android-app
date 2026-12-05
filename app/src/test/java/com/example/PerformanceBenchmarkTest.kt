@@ -322,4 +322,37 @@ class PerformanceBenchmarkTest {
         )
         assertTrue(scrollCycleMs >= 0.0)
     }
+
+    @Test
+    fun `06_profile_passcode_drawer_morph`() {
+        val vm = FireControlViewModel(app)
+        var rootCompositions = 0
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            SideEffect { rootCompositions++ }
+            MyApplicationTheme {
+                Box(modifier = Modifier.size(390.dp, 844.dp)) {
+                    FireControlApp(viewModel = vm)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        measureFrames(5)
+
+        val compsBeforeDrawer = rootCompositions
+        val t0 = System.nanoTime()
+        composeRule.onNodeWithTag("passcode_well").performScrollTo().performClick()
+        measureFrames(15)
+        composeRule.onNodeWithTag("close_passcode_drawer").performClick()
+        measureFrames(15)
+        val drawerRoundTripMs = (System.nanoTime() - t0) / 1_000_000.0
+        val drawerRootRecompositions = rootCompositions - compsBeforeDrawer
+
+        println(
+            "BENCHMARK_DRAWER " +
+                "drawerRoundTripMs=${"%.2f".format(drawerRoundTripMs)} " +
+                "drawerRootRecompositions=$drawerRootRecompositions"
+        )
+        assertTrue(drawerRoundTripMs >= 0.0)
+    }
 }

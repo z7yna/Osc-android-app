@@ -35,8 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.HighlightWhite
 import com.example.ui.theme.LiveRed
+import com.example.ui.theme.RootLightRed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -531,8 +531,8 @@ fun Modifier.liquidGlassPulseOverlay(
         drawRoundRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    HighlightWhite.copy(alpha = alpha * 0.35f),
-                    pulseColor.copy(alpha = alpha * 0.45f),
+                    RootLightRed.copy(alpha = alpha * 0.34f),
+                    pulseColor.copy(alpha = alpha * 0.42f),
                     Color.Transparent
                 ),
                 center = center,
@@ -542,9 +542,9 @@ fun Modifier.liquidGlassPulseOverlay(
         )
 
         drawRoundRect(
-            color = HighlightWhite.copy(alpha = alpha * 0.85f),
+            color = RootLightRed.copy(alpha = alpha * 0.80f),
             cornerRadius = CornerRadius(rPx, rPx),
-            style = Stroke(width = (1.8f * (1f - p * 0.5f)).dp.toPx())
+            style = Stroke(width = (1.6f * (1f - p * 0.5f)).dp.toPx())
         )
     }
 }

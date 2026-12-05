@@ -438,33 +438,39 @@ fun ResultsScreen(
                 sfcTerminal = result.sfcTerminal,
                 cannonVariant = state.cannonVariant,
                 isValid = state.validationResult.isValid,
+                passcode = state.passcode,
+                coarse = result.coarse,
+                fine = result.fine,
                 modifier = Modifier.oscSharedBounds(
                     key = OscSharedKeys.HERO_CARD,
                     sharedScope = sharedScope,
                     visibilityScope = screenVisibilityScope,
                     clipShape = RoundedCornerShape(22.dp),
-                    zIndexInOverlay = 1.2f
+                    zIndexInOverlay = 1.2f,
+                    useCropScaleToBounds = true
                 )
             )
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 2. TNT Munitions Requirements (Shared Secondary Container)
-            TntMunitionsCard(
+            // 2. Mission Timing Breakdown (Shared Secondary Container)
+            FlightTimingCard(
                 result = result,
-                cannonVariant = state.cannonVariant,
-                modifier = Modifier.oscSharedBounds(
-                    key = OscSharedKeys.SECONDARY_CARD,
-                    sharedScope = sharedScope,
-                    visibilityScope = screenVisibilityScope,
-                    clipShape = RoundedCornerShape(22.dp),
-                    zIndexInOverlay = 1f
-                )
+                modifier = Modifier
+                    .testTag("mission_timing_panel")
+                    .oscSharedBounds(
+                        key = OscSharedKeys.SECONDARY_CARD,
+                        sharedScope = sharedScope,
+                        visibilityScope = screenVisibilityScope,
+                        clipShape = RoundedCornerShape(22.dp),
+                        zIndexInOverlay = 1f,
+                        useCropScaleToBounds = true
+                    )
             )
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 3. Mechanical Adjustments (Mk6 & MS)
+            // 3. Mechanical Adjustment (Mk6 & MS)
             AnimatedVisibility(
                 visible = state.cannonVariant != CannonOriginVariant.OSC_SFC,
                 enter = OscMotion.sectionExpandEnter(reducedMotion),
@@ -472,14 +478,28 @@ fun ResultsScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     StaggeredGlassBlock(stepIndex = 3, revealedStep = revealedStep, reducedMotion = reducedMotion) {
-                        FiringParametersCard(result = result)
+                        FiringParametersCard(
+                            result = result,
+                            modifier = Modifier.testTag("mechanical_adjustments_panel")
+                        )
                     }
                     Spacer(modifier = Modifier.height(metrics.sectionSpacing))
                 }
             }
 
-            // 4. Tactical Azimuth & Alignment Radar Schematic (Repositioned from #1 to previous Binary Punch Card slot)
+            // 4. TNT Munitions Requirements
             StaggeredGlassBlock(stepIndex = 4, revealedStep = revealedStep, reducedMotion = reducedMotion) {
+                TntMunitionsCard(
+                    result = result,
+                    cannonVariant = state.cannonVariant,
+                    modifier = Modifier.testTag("tnt_munitions_panel")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
+
+            // 5. Tactical Azimuth & Alignment Radar Schematic
+            StaggeredGlassBlock(stepIndex = 5, revealedStep = revealedStep, reducedMotion = reducedMotion) {
                 OscSchematicCanvas(
                     origin = state.origin,
                     target = state.target,
@@ -489,17 +509,13 @@ fun ResultsScreen(
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 5. Flight Timing Breakdown
-            StaggeredGlassBlock(stepIndex = 5, revealedStep = revealedStep, reducedMotion = reducedMotion) {
-                FlightTimingCard(result = result)
-            }
-
-            Spacer(modifier = Modifier.height(metrics.sectionSpacing))
-
             // 6. Telemetry & Nether Link + New Calculation Control
             StaggeredGlassBlock(stepIndex = 6, revealedStep = revealedStep, reducedMotion = reducedMotion) {
                 Column {
-                    TelemetryCard(result = result)
+                    TelemetryCard(
+                        result = result,
+                        modifier = Modifier.testTag("telemetry_panel")
+                    )
 
                     Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 14.dp else 22.dp))
 
@@ -704,7 +720,6 @@ private fun RecessedMetricCard(
     val reducedMotion = LocalReducedMotion.current
     Box(
         modifier = modifier
-            .shadow(4.dp, RoundedCornerShape(14.dp), ambientColor = AmoledBlack)
             .clip(RoundedCornerShape(14.dp))
             .background(
                 Brush.verticalGradient(
@@ -748,11 +763,14 @@ private fun RecessedMetricCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FiringParametersCard(result: CalculationResult) {
+private fun FiringParametersCard(
+    result: CalculationResult,
+    modifier: Modifier = Modifier
+) {
     val metrics = LocalPopupMetrics.current
     val axisSpacing = if (metrics.isCompactWidth) 8.dp else 16.dp
 
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "MECHANICAL ADJUSTMENTS",
             style = OscTextStyles.SectionTitle,
@@ -832,9 +850,12 @@ private fun AxisValue(axis: String, value: String) {
 }
 
 @Composable
-private fun FlightTimingCard(result: CalculationResult) {
+private fun FlightTimingCard(
+    result: CalculationResult,
+    modifier: Modifier = Modifier
+) {
     val metrics = LocalPopupMetrics.current
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "MISSION TIMING",
             style = OscTextStyles.SectionTitle,
@@ -928,8 +949,11 @@ private fun TimeMetricBox(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TelemetryCard(result: CalculationResult) {
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+private fun TelemetryCard(
+    result: CalculationResult,
+    modifier: Modifier = Modifier
+) {
+    GlassCard(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "TELEMETRY & NETHER LINK",
             style = OscTextStyles.SectionTitle,

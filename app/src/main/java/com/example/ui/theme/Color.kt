@@ -15,6 +15,9 @@ val Crimson = Color(0xFFB00020)
 val CrimsonGlow = Color(0x55B00020)
 val DeepRed = Color(0xFF650014)
 val DeepRedAura = Color(0x40650014)
+val RootLightRed = Color(0xFFFF5C7C)             // Soft light red matching animated red roots/veins
+val RootLightRedSoft = Color(0x66FF5C7C)         // Subtle light-red pressed highlight/border tint
+val RootPressedTint = Color(0x38FF5C7C)          // Translucent soft light-red menu pressed fill
 
 val HighlightWhite = Color(0xFFFFFFFF)
 val SecondaryText = Color(0xFFA1A1AA)

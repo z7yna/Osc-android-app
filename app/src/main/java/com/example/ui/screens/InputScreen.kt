@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -168,7 +169,8 @@ fun InputScreen(
                     sharedScope = sharedScope,
                     visibilityScope = screenVisibilityScope,
                     clipShape = RoundedCornerShape(22.dp),
-                    zIndexInOverlay = 1f
+                    zIndexInOverlay = 1f,
+                    useCropScaleToBounds = true
                 )
             )
 
@@ -190,7 +192,8 @@ fun InputScreen(
                     sharedScope = sharedScope,
                     visibilityScope = screenVisibilityScope,
                     clipShape = RoundedCornerShape(22.dp),
-                    zIndexInOverlay = 1.2f
+                    zIndexInOverlay = 1.2f,
+                    useCropScaleToBounds = true
                 )
             )
 
@@ -483,11 +486,18 @@ private fun RecentHistoryStripCard(
                                     jumpHeightDp = 2.8f,
                                     jumpExpandScale = 1.022f
                                 )
-                                val arrowNudgeState = animateFloatAsState(
-                                    targetValue = if (itemVisualState.isPressedState && !itemVisualState.reducedMotion) -2.5f else 0f,
-                                    animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
-                                    label = "QuickHistoryArrowNudge"
-                                )
+                                val arrowNudge = remember { Animatable(0f) }
+                                val itemPressed = itemVisualState.isPressedState
+                                LaunchedEffect(itemPressed, itemVisualState.reducedMotion) {
+                                    if (itemVisualState.reducedMotion) {
+                                        arrowNudge.snapTo(0f)
+                                    } else {
+                                        arrowNudge.animateTo(
+                                            targetValue = if (itemPressed) -2.5f else 0f,
+                                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh)
+                                        )
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -510,13 +520,20 @@ private fun RecentHistoryStripCard(
                                             )
                                             val activeRimBrush = Brush.horizontalGradient(
                                                 listOf(
-                                                    Color(0x36FFFFFF),
-                                                    ChromaticCyanEdge.copy(alpha = 0.34f),
-                                                    LiveRed.copy(alpha = 0.68f)
+                                                    RootLightRed.copy(alpha = 0.55f),
+                                                    ChromaticCyanEdge.copy(alpha = 0.30f),
+                                                    RootLightRed.copy(alpha = 0.85f)
                                                 )
                                             )
                                             onDrawBehind {
                                                 val glow = itemVisualState.highlightFactor
+                                                if (glow > 0.01f) {
+                                                    drawRoundRect(
+                                                        color = RootPressedTint,
+                                                        alpha = (glow * 0.65f).coerceIn(0f, 1f),
+                                                        cornerRadius = corner
+                                                    )
+                                                }
                                                 drawRoundRect(
                                                     brush = restingRimBrush,
                                                     alpha = 1f - glow * 0.6f,
@@ -536,11 +553,11 @@ private fun RecentHistoryStripCard(
                                         .liquidGlassPulseOverlay(
                                             visualState = itemVisualState,
                                             cornerRadius = 12.dp,
-                                            pulseColor = LiveRed
+                                            pulseColor = RootLightRed
                                         )
                                         .liquidGlassClickable(
                                             interactionSource = itemVisualState.interactionSource,
-                                            indication = ripple(color = LiveRed),
+                                            indication = ripple(color = RootLightRed),
                                             role = Role.Button,
                                             tapHapticType = HapticEventType.SELECTION,
                                             visualState = itemVisualState,
@@ -583,8 +600,8 @@ private fun RecentHistoryStripCard(
                                             .graphicsLayer {
                                                 scaleX = itemVisualState.iconScale
                                                 scaleY = itemVisualState.iconScale
-                                                translationX = arrowNudgeState.value.dp.toPx()
-                                                translationY = arrowNudgeState.value.dp.toPx()
+                                                translationX = arrowNudge.value.dp.toPx()
+                                                translationY = arrowNudge.value.dp.toPx()
                                             }
                                     )
                                 }
@@ -630,14 +647,18 @@ private fun CannonOriginCard(
                 modifier = Modifier.align(Alignment.CenterVertically)
             )
 
+            val isDefaultPreset = state.origin.x == 0.0 && state.origin.y == 64.0 && state.origin.z == 0.0
+            val isSpawnPreset = state.origin.x == 0.0 && state.origin.y == 100.0 && state.origin.z == 0.0
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LiquidCompactActionButton(
                     label = "0, 64, 0",
+                    isSelected = isDefaultPreset,
                     modifier = Modifier.testTag("preset_origin_default"),
                     onClick = { onSetPreset(Coordinates(0.0, 64.0, 0.0)) }
                 )
                 LiquidCompactActionButton(
                     label = "SPAWN",
+                    isSelected = isSpawnPreset,
                     modifier = Modifier.testTag("preset_origin_spawn"),
                     onClick = { onSetPreset(Coordinates(0.0, 100.0, 0.0)) }
                 )
