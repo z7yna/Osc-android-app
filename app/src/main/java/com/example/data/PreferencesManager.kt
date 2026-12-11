@@ -9,6 +9,11 @@ import com.example.ui.ScreenMode
 import org.json.JSONArray
 import org.json.JSONObject
 
+sealed class HistoryLoadResult {
+    data class Success(val entries: List<FiringHistoryEntry>) : HistoryLoadResult()
+    data class Error(val message: String) : HistoryLoadResult()
+}
+
 /**
  * Isolated persistent memory store for a single OSC mode (MK6, MS, or SFC).
  * Handles missing, malformed, or type-mismatched SharedPreferences values safely.
@@ -115,18 +120,39 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
         }
         set(value) = prefs.edit().putString(KEY_SCREEN_MODE, value.name).apply()
 
-    fun getHistory(): List<FiringHistoryEntry> {
+    fun loadHistoryResult(): HistoryLoadResult {
+        if (!prefs.contains(KEY_HISTORY)) {
+            return HistoryLoadResult.Success(emptyList())
+        }
         val raw = try {
             prefs.getString(KEY_HISTORY, null)
         } catch (_: Exception) {
-            null
-        } ?: return emptyList()
+            return HistoryLoadResult.Error("Stored firing history could not be read.")
+        } ?: return HistoryLoadResult.Success(emptyList())
+
+        if (raw.isBlank()) {
+            return HistoryLoadResult.Success(emptyList())
+        }
 
         return try {
             val array = JSONArray(raw)
-            buildList {
+            val seenIds = HashSet<Long>()
+            var invalidItems = 0
+            val parsed = buildList {
                 for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
+                    val obj = array.optJSONObject(i)
+                    if (obj == null) {
+                        invalidItems++
+                        continue
+                    }
+                    val entryId = obj.optLong("id", -1L)
+                    if (entryId <= 0L) {
+                        invalidItems++
+                        continue
+                    }
+                    // Skip duplicate stored IDs cleanly instead of creating duplicate rows
+                    if (!seenIds.add(entryId)) continue
+
                     val v = CannonOriginVariant.entries.find { it.id == obj.optString("cannonVariant") }
                         ?: variant
                     val mode = FireMode.entries.find { it.id == obj.optString("fireMode") }
@@ -141,7 +167,7 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
                     val azm = obj.optDouble("azimuthDegrees", 0.0).takeIf { it.isFinite() } ?: 0.0
                     add(
                         FiringHistoryEntry(
-                            id = obj.optLong("id", System.currentTimeMillis() - i),
+                            id = entryId,
                             cannonVariant = v,
                             fireMode = mode,
                             originX = ox,
@@ -162,14 +188,34 @@ open class ModePreferencesManager(context: Context, private val variant: CannonO
                     )
                 }
             }.take(MAX_HISTORY_SIZE)
+
+            if (array.length() > 0 && parsed.isEmpty() && invalidItems > 0) {
+                HistoryLoadResult.Error("Stored firing history entries are corrupted.")
+            } else {
+                HistoryLoadResult.Success(parsed)
+            }
         } catch (_: Exception) {
-            emptyList()
+            HistoryLoadResult.Error("Stored firing history data is corrupted.")
+        }
+    }
+
+    fun getHistory(): List<FiringHistoryEntry> {
+        return when (val result = loadHistoryResult()) {
+            is HistoryLoadResult.Success -> result.entries
+            is HistoryLoadResult.Error -> emptyList()
         }
     }
 
     fun addHistoryEntry(entry: FiringHistoryEntry): List<FiringHistoryEntry> {
         val existing = getHistory()
-        val updated = (listOf(entry) + existing).take(MAX_HISTORY_SIZE)
+        val maxExistingId = existing.maxOfOrNull { it.id } ?: 0L
+        val uniqueId = if (entry.id <= maxExistingId || existing.any { it.id == entry.id }) {
+            maxExistingId + 1L
+        } else {
+            entry.id
+        }
+        val safeEntry = if (uniqueId == entry.id) entry else entry.copy(id = uniqueId)
+        val updated = (listOf(safeEntry) + existing.filterNot { it.id == safeEntry.id }).take(MAX_HISTORY_SIZE)
         saveHistory(updated)
         return updated
     }

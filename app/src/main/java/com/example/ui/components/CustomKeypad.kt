@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -215,12 +214,6 @@ fun CustomKeypad(
                         }
                     }
                 }
-                .shadow(
-                    elevation = 32.dp,
-                    shape = trayShape,
-                    ambientColor = AmoledBlack,
-                    spotColor = LiveRed.copy(alpha = 0.60f)
-                )
                 .clip(trayShape)
                 .drawWithCache {
                     val w = size.width
@@ -392,9 +385,9 @@ fun CustomKeypad(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .drawWithCache {
-                                val cr = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                                val cr = CornerRadius(18.dp.toPx(), 18.dp.toPx())
                                 val baseStroke = Stroke(width = 0.8.dp.toPx())
                                 val flashStroke = Stroke(width = 1.25.dp.toPx())
                                 onDrawBehind {
@@ -463,18 +456,6 @@ fun CustomKeypad(
                             onClick = onPreviousField
                         ) {
                             val vh = LocalVisualHapticState.current
-                            val arrowOffset = remember { Animatable(0f) }
-                            val isPressed = vh?.isPressedState == true
-                            LaunchedEffect(isPressed, vh?.reducedMotion) {
-                                if (vh?.reducedMotion == true) {
-                                    arrowOffset.snapTo(0f)
-                                } else {
-                                    arrowOffset.animateTo(
-                                        targetValue = if (isPressed) -2.2f else 0f,
-                                        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh)
-                                    )
-                                }
-                            }
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowUp,
                                 contentDescription = "Previous Field",
@@ -485,7 +466,11 @@ fun CustomKeypad(
                                         val s = vh?.iconScale ?: 1f
                                         scaleX = s
                                         scaleY = s
-                                        translationY = arrowOffset.value.dp.toPx()
+                                        translationY = if (vh?.reducedMotion == true) {
+                                            0f
+                                        } else {
+                                            (-2.2f * (vh?.highlightFactor ?: 0f)).dp.toPx()
+                                        }
                                     }
                             )
                         }
@@ -497,18 +482,6 @@ fun CustomKeypad(
                             onClick = onNextField
                         ) {
                             val vh = LocalVisualHapticState.current
-                            val arrowOffset = remember { Animatable(0f) }
-                            val isPressed = vh?.isPressedState == true
-                            LaunchedEffect(isPressed, vh?.reducedMotion) {
-                                if (vh?.reducedMotion == true) {
-                                    arrowOffset.snapTo(0f)
-                                } else {
-                                    arrowOffset.animateTo(
-                                        targetValue = if (isPressed) 2.2f else 0f,
-                                        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh)
-                                    )
-                                }
-                            }
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = "Next Field",
@@ -519,7 +492,11 @@ fun CustomKeypad(
                                         val s = vh?.iconScale ?: 1f
                                         scaleX = s
                                         scaleY = s
-                                        translationY = arrowOffset.value.dp.toPx()
+                                        translationY = if (vh?.reducedMotion == true) {
+                                            0f
+                                        } else {
+                                            (2.2f * (vh?.highlightFactor ?: 0f)).dp.toPx()
+                                        }
                                     }
                             )
                         }
@@ -630,10 +607,17 @@ fun CustomKeypad(
                         modifier = Modifier.weight(1f).height(rowHeight).testTag("keypad_snap16"),
                         isAction = true
                     ) {
-                        val num = displayValue.toIntOrNull() ?: 0
-                        val rounded = if (num % 16 == 0) num + 16 else Math.round(num / 16.0f) * 16
+                        val parsed = displayValue.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                        val isExactMultiple = kotlin.math.abs(parsed % 16.0) < 1e-6
+                        val rawSnapped = if (isExactMultiple) {
+                            kotlin.math.round(parsed).toLong() + 16L
+                        } else {
+                            kotlin.math.round(parsed / 16.0).toLong() * 16L
+                        }
+                        val minAllowed = if (displayField.allowsNegative) -99_999_999L else 0L
+                        val snapped = rawSnapped.coerceIn(minAllowed, 99_999_999L)
                         onClear()
-                        onDigitPress(rounded.toString())
+                        onDigitPress(snapped.toString())
                     }
                 }
             }
@@ -650,7 +634,7 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
         jumpHeightDp = 2.8f,
         jumpExpandScale = 1.032f
     )
-    val cornerDp = 12.dp
+    val cornerDp = 18.dp
     val shape = RoundedCornerShape(cornerDp)
 
     Box(
@@ -672,25 +656,18 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
         Box(
             modifier = Modifier
                 .heightIn(min = 36.dp)
-                .shadow(
-                    elevation = 4.dp,
-                    shape = shape,
-                    spotColor = LiveRed.copy(alpha = 0.50f)
-                )
                 .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xEB66091E), Color(0xF22B020B))
-                    )
-                )
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
                     if (w <= 1f || h <= 1f) {
                         return@drawWithCache onDrawBehind {}
                     }
-                    val r = cornerDp.toPx()
+                    val r = min(cornerDp.toPx(), min(w, h) * 0.5f)
                     val cr = CornerRadius(r, r)
+                    val fillBrush = Brush.verticalGradient(
+                        colors = listOf(Color(0xEB66091E), Color(0xF22B020B))
+                    )
                     val inset = min(10.dp.toPx(), w * 0.25f)
                     val glintY = 1.dp.toPx()
                     val glintEnd = max(w - inset, inset + 1f)
@@ -709,6 +686,7 @@ private fun LiquidDoneButton(onClick: () -> Unit) {
                     val extraGlintPx = 0.4.dp.toPx()
 
                     onDrawBehind {
+                        drawRoundRect(brush = fillBrush, cornerRadius = cr)
                         val glow = visualState.highlightFactor
                         if (w - inset > inset + 1f) {
                             drawLine(
@@ -803,7 +781,7 @@ private fun LiquidNumKey(
         label = "NumKeyTextColor"
     )
 
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = modifier
@@ -815,7 +793,7 @@ private fun LiquidNumKey(
                 if (w <= 1f || h <= 1f) {
                     return@drawWithCache onDrawBehind {}
                 }
-                val r = 14.dp.toPx()
+                val r = min(20.dp.toPx(), min(w, h) * 0.5f)
                 val cr = CornerRadius(r, r)
                 val disabledFillBrush = Brush.verticalGradient(
                     colors = listOf(Color(0x3D09090B), Color(0x55040406), Color(0x55040406))
@@ -939,7 +917,7 @@ private fun LiquidNumKey(
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
-                cornerRadius = 14.dp,
+                cornerRadius = 20.dp,
                 pulseColor = if (isAction) LiveRed else RootLightRed
             )
             .liquidGlassClickable(
@@ -982,41 +960,27 @@ private fun LiquidIconKey(
         jumpHeightDp = 2.6f,
         jumpExpandScale = 1.032f
     )
-    val backspaceNudge = remember { Animatable(0f) }
-    val isPressed = visualState.isPressedState
-    LaunchedEffect(isPressed, visualState.reducedMotion) {
-        if (visualState.reducedMotion) {
-            backspaceNudge.snapTo(0f)
-        } else {
-            backspaceNudge.animateTo(
-                targetValue = if (isPressed) -3.0f else 0f,
-                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessHigh)
-            )
-        }
-    }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = modifier
             .liquidGlassJumpTransform(visualState)
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isAction) {
-                        listOf(Color(0xE628050E), Color(0xEE130206), Color(0xF5070103))
-                    } else {
-                        listOf(Color(0xD91A1A22), Color(0xE60D0D12))
-                    }
-                )
-            )
             .drawWithCache {
                 val w = size.width
                 val h = size.height
                 if (w <= 1f || h <= 1f) {
                     return@drawWithCache onDrawBehind {}
                 }
-                val r = 14.dp.toPx()
+                val r = min(20.dp.toPx(), min(w, h) * 0.5f)
                 val cr = CornerRadius(r, r)
+                val fillBrush = Brush.verticalGradient(
+                    colors = if (isAction) {
+                        listOf(Color(0xE628050E), Color(0xEE130206), Color(0xF5070103))
+                    } else {
+                        listOf(Color(0xD91A1A22), Color(0xE60D0D12))
+                    }
+                )
                 val inset = min(10.dp.toPx(), w * 0.25f)
                 val glintY = 1.dp.toPx()
                 val glintEnd = max(w - inset, inset + 1f)
@@ -1053,6 +1017,7 @@ private fun LiquidIconKey(
                 val activeStroke = Stroke(width = 1.25.dp.toPx())
 
                 onDrawBehind {
+                    drawRoundRect(brush = fillBrush, cornerRadius = cr)
                     val glow = visualState.highlightFactor
                     if (glow > 0.01f) {
                         drawCircle(
@@ -1089,7 +1054,7 @@ private fun LiquidIconKey(
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
-                cornerRadius = 14.dp,
+                cornerRadius = 20.dp,
                 pulseColor = RootLightRed
             )
             .liquidGlassClickable(
@@ -1111,7 +1076,11 @@ private fun LiquidIconKey(
                 .graphicsLayer {
                     scaleX = visualState.iconScale
                     scaleY = visualState.iconScale
-                    translationX = backspaceNudge.value.dp.toPx()
+                    translationX = if (visualState.reducedMotion) {
+                        0f
+                    } else {
+                        (-3.0f * visualState.highlightFactor).dp.toPx()
+                    }
                 }
         )
     }
@@ -1129,7 +1098,7 @@ private fun LiquidKeySmall(
         jumpHeightDp = 2.6f,
         jumpExpandScale = 1.034f
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = modifier
@@ -1150,12 +1119,15 @@ private fun LiquidKeySmall(
             modifier = Modifier
                 .size(36.dp)
                 .clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xD91A1A22), Color(0xEE09090D))))
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
-                    val r = 12.dp.toPx()
+                    if (w <= 1f || h <= 1f) {
+                        return@drawWithCache onDrawBehind {}
+                    }
+                    val r = min(18.dp.toPx(), min(w, h) * 0.5f)
                     val cr = CornerRadius(r, r)
+                    val fillBrush = Brush.verticalGradient(listOf(Color(0xD91A1A22), Color(0xEE09090D)))
                     val pressGlazeBrush = Brush.radialGradient(
                         colors = listOf(
                             RootLightRed.copy(alpha = 0.34f),
@@ -1182,6 +1154,7 @@ private fun LiquidKeySmall(
                     val restingStroke = Stroke(width = 0.9.dp.toPx())
                     val activeStroke = Stroke(width = 1.2.dp.toPx())
                     onDrawBehind {
+                        drawRoundRect(brush = fillBrush, cornerRadius = cr)
                         val glow = visualState.highlightFactor
                         if (glow > 0.01f) {
                             drawRoundRect(
@@ -1208,7 +1181,7 @@ private fun LiquidKeySmall(
                 }
                 .liquidGlassPulseOverlay(
                     visualState = visualState,
-                    cornerRadius = 12.dp,
+                    cornerRadius = 18.dp,
                     pulseColor = RootLightRed
                 ),
             contentAlignment = Alignment.Center

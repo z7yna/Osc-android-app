@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.HistoryLoadResult
 import com.example.data.MK6Memory
 import com.example.data.MSMemory
 import com.example.data.SFMemory
@@ -41,6 +42,7 @@ import com.example.domain.FireMode
 import com.example.domain.SFC_PAYLOAD_SIZES
 import com.example.ui.FireControlUiState
 import com.example.ui.FireControlViewModel
+import com.example.ui.HistoryListState
 import com.example.ui.ScreenMode
 import com.example.ui.components.ActiveField
 import com.example.ui.components.GlassActionButton
@@ -60,6 +62,7 @@ import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -71,7 +74,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
     @get:Rule
@@ -795,11 +798,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("radar_alignment_panel").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("telemetry_panel").performScrollTo().assertIsDisplayed()
 
-        // Verify redesigned MK6 Binary Punch Card bank headers & telemetry footer
+        // Verify restored clean MK6 Binary Punch Card (no cluttered table headers/footers)
         composeRule.onNodeWithTag("binary_punch_card_panel").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("CZ").assertIsDisplayed()
-        composeRule.onNodeWithText("KEY").assertIsDisplayed()
-        composeRule.onNodeWithText("NODES ").assertIsDisplayed()
+        composeRule.onNodeWithText("BINARY PUNCH CARD (5×13)").assertIsDisplayed()
+        composeRule.onNodeWithText("READY").assertIsDisplayed()
+        composeRule.onNodeWithText("CZ").assertDoesNotExist()
+        composeRule.onNodeWithText("NODES ").assertDoesNotExist()
 
         // SFC mode: 1. Dual-Channel Terminal -> 2. Mission Timing -> 4. TNT Munitions -> Radar
         composeRule.onNodeWithTag("back_to_inputs_button").performScrollTo().performClick()
@@ -910,5 +914,198 @@ class ExampleRobolectricTest {
         val phaseT1 = backdrop.currentRootsPhase
         assertTrue("Red roots continuous phase must advance over time ($phaseT0 -> $phaseT1)", phaseT1 > phaseT0 + 0.05f)
         assertEquals("Continuous red roots motion must cause zero Compose recompositions", compsAfterSetup, rootCompositions)
+    }
+
+    @Test
+    fun `rapid repeated calculations and duplicate stored history ids never crash with duplicate keys`() {
+        val prefs = app.getSharedPreferences("osc_mk6_prefs", Context.MODE_PRIVATE)
+        val duplicateJson = """
+            [
+              {"id": 1000, "cannonVariant": "OSC_MK6", "fireMode": "nuke", "targetName": "A", "originX": 0.0, "originY": 64.0, "originZ": 0.0, "targetX": 512.0, "targetY": 64.0, "targetZ": 512.0, "passcode": 940, "nukeSize": 10, "stabDepth": 30, "magazineSlot": 1, "totalTnt": 100, "distance": 724.0, "azimuthDegrees": 45.0, "timeEstimate": "10s"},
+              {"id": 1000, "cannonVariant": "OSC_MK6", "fireMode": "nuke", "targetName": "B", "originX": 0.0, "originY": 64.0, "originZ": 0.0, "targetX": 1024.0, "targetY": 64.0, "targetZ": 1024.0, "passcode": 940, "nukeSize": 10, "stabDepth": 30, "magazineSlot": 2, "totalTnt": 200, "distance": 1448.0, "azimuthDegrees": 45.0, "timeEstimate": "12s"}
+            ]
+        """.trimIndent()
+        prefs.edit().putString("firing_history", duplicateJson).commit()
+
+        val mk6Mem = MK6Memory(app)
+        val loadResult = mk6Mem.loadHistoryResult()
+        assertTrue(loadResult is HistoryLoadResult.Success)
+        val loaded = (loadResult as HistoryLoadResult.Success).entries
+        assertEquals("Duplicate IDs in storage must deduplicate to 1 row", 1, loaded.size)
+        assertEquals(1, loaded.distinctBy { it.id }.size)
+
+        val vm = FireControlViewModel(app)
+        repeat(4) {
+            vm.calculateSolution()
+        }
+        val historyIds = vm.uiState.value.history.map { it.id }
+        assertEquals("Every history entry id must remain strictly unique", historyIds.size, historyIds.distinct().size)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("results_history_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_entry_1").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `extreme keypad input decimal snap16 and overflow validation never crash`() {
+        val vm = FireControlViewModel(app)
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enter decimal negative coordinate and snap to multiple of 16 via keypad_snap16
+        composeRule.onNodeWithTag("origin_x_well").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("keypad_1").performClick()
+        composeRule.onNodeWithTag("keypad_5").performClick()
+        composeRule.onNodeWithTag("keypad_dot").performClick()
+        composeRule.onNodeWithTag("keypad_5").performClick()
+        composeRule.onNodeWithTag("keypad_sign").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("keypad_snap16").performClick()
+        composeRule.waitForIdle()
+        assertEquals("-16", vm.uiState.value.originXStr)
+        assertTrue(vm.uiState.value.validationResult.isValid)
+
+        // Repeatedly append digits -> safely capped without Int overflow crash
+        repeat(15) {
+            vm.onDigitPress("9")
+        }
+        assertTrue(vm.uiState.value.originXStr.count { it.isDigit() } <= 8)
+        composeRule.onNodeWithTag("keypad_done").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `tiny compact popup window renders passcode drawer and keypad without coerceIn crash`() {
+        val vm = FireControlViewModel(app)
+        composeRule.setContent {
+            Box(modifier = Modifier.size(width = 220.dp, height = 110.dp)) {
+                MyApplicationTheme {
+                    FireControlApp(viewModel = vm)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        vm.openPasscodeDrawer()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passcode_drawer").assertExists()
+        vm.dismissPasscodeDrawer()
+        composeRule.waitForIdle()
+
+        vm.selectField(ActiveField.TARGET_X)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("keypad_done").assertExists()
+    }
+
+    @Test
+    fun `history list surfaces real error state on corrupted json and recovers via retry or reset`() {
+        val prefs = app.getSharedPreferences("osc_mk6_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString("firing_history", "{corrupt_not_an_array").commit()
+
+        val vm = FireControlViewModel(app)
+        assertTrue(
+            "Corrupted history JSON must produce Error state instead of silent empty or fake data",
+            vm.uiState.value.historyState is HistoryListState.Error
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Input screen RecentHistoryStripCard shows Retry pill on error
+        composeRule.onNodeWithTag("recent_history_retry_pill").performScrollTo().assertIsDisplayed()
+
+        // History screen shows Error card with Retry and Reset Log controls
+        composeRule.onNodeWithTag("history_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_error_card").assertIsDisplayed()
+
+        // Fix underlying storage and tap Retry -> transitions cleanly to Ready
+        val validJson = """
+            [
+              {"id": 2001, "cannonVariant": "osc_mk6", "fireMode": "nuke", "originX": 0.0, "originY": 64.0, "originZ": 0.0, "targetX": 1024.0, "targetY": 68.0, "targetZ": -2048.0, "passcode": 940, "nukeSize": 10, "stabDepth": 10, "magazineSlot": 0, "distance": 2289.7, "azimuthDegrees": 153.4, "totalTnt": 55, "timeEstimate": "12s"}
+            ]
+        """.trimIndent()
+        prefs.edit().putString("firing_history", validJson).commit()
+        composeRule.onNodeWithTag("history_retry_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(vm.uiState.value.historyState is HistoryListState.Ready)
+        composeRule.onNodeWithTag("history_entry_0").assertIsDisplayed()
+
+        // Corrupt again and test Reset Log recovery -> cleanly resets to Empty
+        prefs.edit().putString("firing_history", "[123, 456]").commit()
+        vm.retryLoadHistory()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.historyState is HistoryListState.Error)
+        composeRule.onNodeWithTag("history_error_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("history_error_reset_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(HistoryListState.Empty, vm.uiState.value.historyState)
+        composeRule.onNodeWithTag("history_empty_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `history list renders all 5 items immediately without delay and updates cleanly across mode switches`() {
+        val vm = FireControlViewModel(app)
+        repeat(5) { idx ->
+            vm.selectField(ActiveField.TARGET_X)
+            vm.onClear()
+            vm.onDigitPress("${512 + idx * 128}")
+            vm.calculateSolution()
+        }
+        assertEquals(5, vm.uiState.value.history.size)
+        assertTrue(vm.uiState.value.historyState is HistoryListState.Ready)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                FireControlApp(viewModel = vm)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Navigate directly from Results to History -> ALL 5 entries must exist immediately without delay
+        composeRule.onNodeWithTag("results_history_button").performClick()
+        composeRule.waitForIdle()
+        for (i in 0 until 5) {
+            composeRule.onNodeWithTag("history_entry_$i").performScrollTo().assertIsDisplayed()
+        }
+
+        // Selecting an entry navigates cleanly back to INPUT, populates fields, and clears stale calculationResult
+        composeRule.onNodeWithTag("history_entry_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ScreenMode.INPUT, vm.uiState.value.screenMode)
+        assertNull(vm.uiState.value.calculationResult)
+
+        // Switching to MS shows isolated empty history (no leaked MK6 items)
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MS.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(HistoryListState.Empty, vm.uiState.value.historyState)
+        composeRule.onNodeWithTag("history_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("history_empty_card").assertIsDisplayed()
+
+        // Returning to INPUT & MK6 restores all 5 unique MK6 entries cleanly
+        composeRule.onNodeWithTag("history_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("variant_${CannonOriginVariant.OSC_MK6.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(5, vm.uiState.value.history.size)
+        assertEquals(5, vm.uiState.value.history.map { it.id }.distinct().size)
     }
 }

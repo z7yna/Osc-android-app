@@ -36,7 +36,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -160,7 +159,7 @@ fun ResultsScreen(
     }
 
     val copySolutionToClipboard = {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val isSfc = state.cannonVariant == CannonOriginVariant.OSC_SFC
         val text = if (isSfc && result.sfcTerminal != null) {
             """
@@ -209,10 +208,14 @@ fun ResultsScreen(
             """.trimIndent()
         }
 
-        val clip = ClipData.newPlainText("OSC Firing Solution", text)
-        clipboard.setPrimaryClip(clip)
-        isCopied = true
-        Toast.makeText(context, "Firing solution copied to clipboard!", Toast.LENGTH_SHORT).show()
+        if (clipboard != null) {
+            val clip = ClipData.newPlainText("OSC Firing Solution", text)
+            clipboard.setPrimaryClip(clip)
+            isCopied = true
+            Toast.makeText(context, "Firing solution copied to clipboard!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Clipboard unavailable", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Box(
@@ -243,17 +246,12 @@ fun ResultsScreen(
                                 key = OscSharedKeys.NAV_BACK_PILL,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(16.dp),
+                                clipShape = RoundedCornerShape(23.dp),
                                 zIndexInOverlay = 2f
                             )
                             .testTag("back_to_inputs_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val arrowNudgeState = animateFloatAsState(
-                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -3.0f else 0f,
-                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
-                                label = "ResultsBackArrowNudge"
-                            )
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Return to Inputs",
@@ -261,7 +259,11 @@ fun ResultsScreen(
                                 modifier = Modifier
                                     .size(16.dp)
                                     .graphicsLayer {
-                                        translationX = arrowNudgeState.value.dp.toPx()
+                                        translationX = if (vh?.reducedMotion == true) {
+                                            0f
+                                        } else {
+                                            (-3.0f * (vh?.highlightFactor ?: 0f)).dp.toPx()
+                                        }
                                     }
                             )
                         }
@@ -296,17 +298,12 @@ fun ResultsScreen(
                                 key = OscSharedKeys.PRIMARY_ORB,
                                 sharedScope = sharedScope,
                                 visibilityScope = screenVisibilityScope,
-                                clipShape = RoundedCornerShape(16.dp),
+                                clipShape = RoundedCornerShape(23.dp),
                                 zIndexInOverlay = 2.1f
                             )
                             .testTag("copy_solution_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val copyLiftState = animateFloatAsState(
-                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) -1.5f else 0f,
-                                animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
-                                label = "CopyIconLift"
-                            )
                             AnimatedContent(
                                 targetState = isCopied,
                                 transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
@@ -319,7 +316,11 @@ fun ResultsScreen(
                                     modifier = Modifier
                                         .size(16.dp)
                                         .graphicsLayer {
-                                            translationY = copyLiftState.value.dp.toPx()
+                                            translationY = if (vh?.reducedMotion == true) {
+                                                0f
+                                            } else {
+                                                (-1.5f * (vh?.highlightFactor ?: 0f)).dp.toPx()
+                                            }
                                         }
                                 )
                             }
@@ -408,16 +409,16 @@ fun ResultsScreen(
                             key = OscSharedKeys.MODE_CAPSULE,
                             sharedScope = sharedScope,
                             visibilityScope = screenVisibilityScope,
-                            clipShape = RoundedCornerShape(12.dp),
+                            clipShape = RoundedCornerShape(16.dp),
                             zIndexInOverlay = 1.6f
                         )
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color(0xE6520718), Color(0xEB27020A))
                             )
                         )
-                        .border(0.9.dp, LiveRed.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                        .border(0.9.dp, LiveRed.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -432,15 +433,12 @@ fun ResultsScreen(
 
             Spacer(modifier = Modifier.height(metrics.sectionSpacing))
 
-            // 1. Primary Results Panel: Binary Punch-Card Matrix / SFC Dual-Channel Terminal (Shared Hero Container)
+            // 1. Primary Results Panel: Binary Punch Card / SFC Dual-Channel Terminal (Shared Hero Container)
             LedMatrixDisplay(
                 binaryGrid = result.binaryGrid,
                 sfcTerminal = result.sfcTerminal,
                 cannonVariant = state.cannonVariant,
                 isValid = state.validationResult.isValid,
-                passcode = state.passcode,
-                coarse = result.coarse,
-                fine = result.fine,
                 modifier = Modifier.oscSharedBounds(
                     key = OscSharedKeys.HERO_CARD,
                     sharedScope = sharedScope,
@@ -526,11 +524,6 @@ fun ResultsScreen(
                         modifier = Modifier.testTag("new_calculation_button"),
                         leadingIcon = {
                             val vh = LocalVisualHapticState.current
-                            val spinDegState = animateFloatAsState(
-                                targetValue = if (vh?.isPressedState == true && !vh.reducedMotion) 42f else 0f,
-                                animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
-                                label = "RefreshSpin"
-                            )
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = null,
@@ -538,7 +531,11 @@ fun ResultsScreen(
                                 modifier = Modifier
                                     .size(18.dp)
                                     .graphicsLayer {
-                                        rotationZ = spinDegState.value
+                                        rotationZ = if (vh?.reducedMotion == true) {
+                                            0f
+                                        } else {
+                                            42f * (vh?.highlightFactor ?: 0f)
+                                        }
                                     }
                             )
                         }
@@ -687,9 +684,9 @@ private fun TntMunitionsCard(
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xCC040406))
-                .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -720,13 +717,13 @@ private fun RecessedMetricCard(
     val reducedMotion = LocalReducedMotion.current
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.verticalGradient(
                     listOf(Color(0xEB040406), Color(0xDF0A0A0E))
                 )
             )
-            .border(0.9.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .border(0.9.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
             .padding(12.dp)
     ) {
         Column {
@@ -782,9 +779,9 @@ private fun FiringParametersCard(
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xCC040406))
-                .border(0.9.dp, HighlightWhite.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                .border(0.9.dp, HighlightWhite.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
                 .padding(horizontal = if (metrics.isCompactWidth) 10.dp else 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -808,9 +805,9 @@ private fun FiringParametersCard(
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xCC040406))
-                .border(0.9.dp, LiveRed.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .border(0.9.dp, LiveRed.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                 .padding(horizontal = if (metrics.isCompactWidth) 10.dp else 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -921,9 +918,9 @@ private fun TimeMetricBox(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Color(0xCC040406))
-            .border(0.9.dp, color.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .border(0.9.dp, color.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
             .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {

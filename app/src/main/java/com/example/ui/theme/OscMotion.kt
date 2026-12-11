@@ -428,7 +428,7 @@ fun Modifier.oscSharedBounds(
         val resizeMode = when {
             useCropScaleToBounds -> SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.TopCenter)
             useScaleToBounds -> SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Fit, Alignment.Center)
-            else -> SharedTransitionScope.ResizeMode.RemeasureToBounds
+            else -> SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.FillBounds, Alignment.Center)
         }
         if (clipShape != null) {
             this@oscSharedBounds.sharedBounds(

@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -41,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -51,7 +49,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -92,6 +89,7 @@ fun InputScreen(
     onOpenHistory: () -> Unit,
     onApplyHistoryEntry: (FiringHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
+    onRetryLoadHistory: () -> Unit = {},
     scrollState: ScrollState = rememberScrollState(),
     renderPasscodeSheet: Boolean = true,
     sharedScope: SharedTransitionScope? = null,
@@ -197,14 +195,21 @@ fun InputScreen(
                 )
             )
 
+            val displayedErrors = remember(state.validationResult.errors, state.errorMessage) {
+                if (state.errorMessage != null && state.errorMessage !in state.validationResult.errors) {
+                    state.validationResult.errors + state.errorMessage
+                } else {
+                    state.validationResult.errors
+                }
+            }
             AnimatedVisibility(
-                visible = !state.validationResult.isValid,
+                visible = displayedErrors.isNotEmpty(),
                 enter = OscMotion.sectionExpandEnter(reducedMotion),
                 exit = OscMotion.sectionExpandExit(reducedMotion)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    ValidationErrorPanel(errors = state.validationResult.errors)
+                    ValidationErrorPanel(errors = displayedErrors)
                 }
             }
 
@@ -212,7 +217,9 @@ fun InputScreen(
 
             RecentHistoryStripCard(
                 history = state.history,
+                historyState = state.historyState,
                 onOpenHistory = onOpenHistory,
+                onRetryLoad = onRetryLoadHistory,
                 onApplyHistoryEntry = onApplyHistoryEntry
             )
         }
@@ -281,7 +288,6 @@ private fun AppHeader(
                             zIndexInOverlay = 2.2f,
                             useScaleToBounds = true
                         )
-                        .shadow(14.dp, CircleShape, spotColor = LiveRed.copy(alpha = 0.65f))
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
@@ -401,7 +407,7 @@ private fun AppHeader(
                 key = OscSharedKeys.MODE_CAPSULE,
                 sharedScope = sharedScope,
                 visibilityScope = screenVisibilityScope,
-                clipShape = RoundedCornerShape(16.dp),
+                clipShape = RoundedCornerShape(19.dp),
                 zIndexInOverlay = 1.6f
             )
         )
@@ -411,7 +417,9 @@ private fun AppHeader(
 @Composable
 private fun RecentHistoryStripCard(
     history: List<FiringHistoryEntry>,
+    historyState: com.example.ui.HistoryListState,
     onOpenHistory: () -> Unit,
+    onRetryLoad: () -> Unit,
     onApplyHistoryEntry: (FiringHistoryEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -460,24 +468,68 @@ private fun RecentHistoryStripCard(
         }
 
         AnimatedContent(
-            targetState = history.take(2),
-            contentKey = { entries -> entries.map { it.id } },
+            targetState = historyState,
+            contentKey = { st ->
+                when (st) {
+                    is com.example.ui.HistoryListState.Loading -> "loading"
+                    is com.example.ui.HistoryListState.Empty -> "empty"
+                    is com.example.ui.HistoryListState.Error -> "error:${st.message}"
+                    is com.example.ui.HistoryListState.Ready -> "ready:${st.entries.take(2).map { it.id }}"
+                }
+            },
             transitionSpec = { OscMotion.panelCrossfadeWithSize(reducedMotion) },
             label = "RecentHistoryContent"
-        ) { recentEntries ->
-            if (recentEntries.isEmpty()) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Tap the top-right play button to calculate and save solutions.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SecondaryText
-                    )
+        ) { currentHistoryState ->
+            when (currentHistoryState) {
+                is com.example.ui.HistoryListState.Loading -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Loading recent firing solutions...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
+                    }
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                is com.example.ui.HistoryListState.Error -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = currentHistoryState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LiveRed,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                        LiquidCompactActionButton(
+                            label = "RETRY",
+                            isSelected = true,
+                            modifier = Modifier.testTag("recent_history_retry_pill"),
+                            onClick = onRetryLoad
+                        )
+                    }
+                }
+                is com.example.ui.HistoryListState.Empty -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Tap the top-right play button to calculate and save solutions.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SecondaryText
+                        )
+                    }
+                }
+                is com.example.ui.HistoryListState.Ready -> {
+                    val recentEntries = currentHistoryState.entries.take(2)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         recentEntries.forEachIndexed { idx, entry ->
                             key(entry.id) {
                                 val itemVisualState = rememberVisualHapticState(
@@ -486,28 +538,16 @@ private fun RecentHistoryStripCard(
                                     jumpHeightDp = 2.8f,
                                     jumpExpandScale = 1.022f
                                 )
-                                val arrowNudge = remember { Animatable(0f) }
-                                val itemPressed = itemVisualState.isPressedState
-                                LaunchedEffect(itemPressed, itemVisualState.reducedMotion) {
-                                    if (itemVisualState.reducedMotion) {
-                                        arrowNudge.snapTo(0f)
-                                    } else {
-                                        arrowNudge.animateTo(
-                                            targetValue = if (itemPressed) -2.5f else 0f,
-                                            animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh)
-                                        )
-                                    }
-                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
                                         .liquidGlassJumpTransform(itemVisualState)
                                         .testTag("quick_history_item_$idx")
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0xCC040406))
                                         .drawWithCache {
-                                            val r = 12.dp.toPx()
+                                            val r = 16.dp.toPx()
                                             val corner = CornerRadius(r, r)
                                             val restingStroke = Stroke(width = 0.8.dp.toPx())
                                             val activeStroke = Stroke(width = 1.15.dp.toPx())
@@ -552,7 +592,7 @@ private fun RecentHistoryStripCard(
                                         }
                                         .liquidGlassPulseOverlay(
                                             visualState = itemVisualState,
-                                            cornerRadius = 12.dp,
+                                            cornerRadius = 16.dp,
                                             pulseColor = RootLightRed
                                         )
                                         .liquidGlassClickable(
@@ -600,12 +640,18 @@ private fun RecentHistoryStripCard(
                                             .graphicsLayer {
                                                 scaleX = itemVisualState.iconScale
                                                 scaleY = itemVisualState.iconScale
-                                                translationX = arrowNudge.value.dp.toPx()
-                                                translationY = arrowNudge.value.dp.toPx()
+                                                val nudge = if (itemVisualState.reducedMotion) {
+                                                    0f
+                                                } else {
+                                                    (-2.5f * itemVisualState.highlightFactor.coerceIn(0f, 1f)).dp.toPx()
+                                                }
+                                                translationX = nudge
+                                                translationY = nudge
                                             }
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -750,28 +796,25 @@ private fun CannonOriginCard(
                             onClick = onOpenPasscodePicker,
                             leadingIcon = {
                                 val vh = LocalVisualHapticState.current
+                                val isDrawerActive = isCurrentVariant && renderState.isPasscodeDrawerOpen
                                 val keyTiltState = animateFloatAsState(
-                                    targetValue = when {
-                                        vh?.reducedMotion == true -> 0f
-                                        vh?.isPressedState == true -> -22f
-                                        isCurrentVariant && renderState.isPasscodeDrawerOpen -> -18f
-                                        else -> 0f
-                                    },
+                                    targetValue = if (!reducedMotion && isDrawerActive) -18f else 0f,
                                     animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
                                     label = "PasscodePillKeyTilt"
                                 )
                                 Icon(
                                     imageVector = Icons.Default.VpnKey,
                                     contentDescription = null,
-                                    tint = if ((isCurrentVariant && renderState.isPasscodeDrawerOpen) || vh?.isPressedState == true) {
-                                        HighlightWhite
-                                    } else {
-                                        LiveRed
-                                    },
+                                    tint = if (isDrawerActive) HighlightWhite else LiveRed,
                                     modifier = Modifier
                                         .size(13.dp)
                                         .graphicsLayer {
-                                            rotationZ = keyTiltState.value
+                                            val pressTilt = if (vh?.reducedMotion == true) {
+                                                0f
+                                            } else {
+                                                -14f * (vh?.highlightFactor ?: 0f)
+                                            }
+                                            rotationZ = keyTiltState.value + pressTilt
                                         }
                                 )
                             }
@@ -1043,8 +1086,8 @@ private fun ValidationErrorPanel(errors: List<String>) {
         modifier = Modifier
             .fillMaxWidth()
             .oscAnimateContentSize(reducedMotion),
-        shape = RoundedCornerShape(18.dp),
-        cornerRadius = 18.dp,
+        shape = RoundedCornerShape(20.dp),
+        cornerRadius = 20.dp,
         isHighlighted = true,
         accentRimColor = LiveRed,
         contentPadding = PaddingValues(14.dp)

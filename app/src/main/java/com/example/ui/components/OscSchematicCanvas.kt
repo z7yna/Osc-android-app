@@ -15,6 +15,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,7 +149,7 @@ fun OscSchematicCanvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(canvasHeight)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
@@ -157,7 +159,7 @@ fun OscSchematicCanvas(
                             )
                         )
                     )
-                    .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+                    .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp))
             ) {
                 // Static bezel geometry, trig tables & brushes cached cleanly inside drawWithCache
                 Box(
@@ -213,6 +215,11 @@ fun OscSchematicCanvas(
                             val originOuterStroke = Stroke(width = 1.dp.toPx())
                             val originOuterR = 7.dp.toPx()
                             val originInnerR = 3.dp.toPx()
+                            val trajectoryUnitBrush = Brush.horizontalGradient(
+                                colors = listOf(HighlightWhite, LiveRed),
+                                startX = 0f,
+                                endX = 1f
+                            )
 
                             onDrawBehind {
                                 drawCircle(brush = centerGlowBrush, radius = radius, center = center)
@@ -270,18 +277,27 @@ fun OscSchematicCanvas(
                                 )
 
                                 val targetCenterDotR = 2.8.dp.toPx()
-                                if ((targetOffset - center).getDistance() > 1f) {
-                                    drawLine(
-                                        brush = Brush.linearGradient(
-                                            colors = listOf(HighlightWhite, LiveRed),
-                                            start = center,
-                                            end = targetOffset
-                                        ),
-                                        start = center,
-                                        end = targetOffset,
-                                        strokeWidth = trajectoryWidth,
-                                        cap = StrokeCap.Round
-                                    )
+                                val lineLen = (targetOffset - center).getDistance()
+                                if (lineLen > 1f) {
+                                    val angleDeg = Math.toDegrees(
+                                        atan2(
+                                            (targetOffset.y - center.y).toDouble(),
+                                            (targetOffset.x - center.x).toDouble()
+                                        )
+                                    ).toFloat()
+                                    withTransform({
+                                        translate(left = center.x, top = center.y)
+                                        rotate(degrees = angleDeg, pivot = Offset.Zero)
+                                        scale(scaleX = lineLen, scaleY = 1f, pivot = Offset.Zero)
+                                    }) {
+                                        drawLine(
+                                            brush = trajectoryUnitBrush,
+                                            start = Offset.Zero,
+                                            end = Offset(1f, 0f),
+                                            strokeWidth = trajectoryWidth,
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
                                 }
 
                                 drawCircle(
@@ -387,9 +403,9 @@ fun OscSchematicCanvas(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(if (metrics.isCompactWidth) 6.dp else 10.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xB3070709))
-                        .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
+                        .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -411,9 +427,9 @@ fun OscSchematicCanvas(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(if (metrics.isCompactWidth) 6.dp else 10.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xB3070709))
-                        .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(10.dp))
+                        .border(0.8.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                     horizontalAlignment = Alignment.End
                 ) {

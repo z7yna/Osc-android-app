@@ -118,23 +118,27 @@ object OscCalculatorEngine {
         val diff = Vector3D(diffX, diffY, diffZ)
 
         val isNuke = fireMode == FireMode.NUKE
-        val payloadSize = if (isNuke) nukeSize else ceil(stabDepth / (9.0 * 0.99)).toInt()
+        val safeNukeSize = nukeSize.coerceIn(0, 1000)
+        val safeStabDepth = stabDepth.coerceIn(0, 10000)
+        val payloadSize = if (isNuke) safeNukeSize else ceil(safeStabDepth / (9.0 * 0.99)).toInt()
 
         val binaryGrid = generateBinaryGrid(coarse, fine, passcode, diff, isNuke, payloadSize)
-        val timeBreakdown = calculateTimeBreakdown(fireMode, nukeSize, stabDepth, coarseX, coarseY, coarseZ)
+        val timeBreakdown = calculateTimeBreakdown(fireMode, safeNukeSize, safeStabDepth, coarseX, coarseY, coarseZ)
 
         val payloadTnt = if (isNuke) {
-            (nukeSize * (nukeSize + 1)) / 2
+            ((safeNukeSize.toLong() * (safeNukeSize + 1L)) / 2L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         } else {
-            ceil(stabDepth / (9.0 * 0.99)).toInt()
+            ceil(safeStabDepth / (9.0 * 0.99)).toInt()
         }
         val payloadDesc = if (isNuke) {
             "Nuke Size $nukeSize ($payloadTnt warhead charges)"
         } else {
             "Stab Depth $stabDepth ($payloadTnt charges)"
         }
-        val accelTnt = coarseX + coarseY + coarseZ
-        val totalTnt = payloadTnt + accelTnt
+        val accelTnt = (coarseX.toLong() + coarseY.toLong() + coarseZ.toLong())
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val totalTnt = (payloadTnt.toLong() + accelTnt.toLong())
+            .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val stacksBreakdown = "${totalTnt / 64} stacks + ${totalTnt % 64} TNT"
 
         val tntReqs = TntRequirements(
@@ -335,9 +339,10 @@ object OscCalculatorEngine {
     }
 
     private fun formatTimeSeconds(seconds: Int): String {
-        val h = seconds / 3600
-        val m = (seconds % 3600) / 60
-        val s = seconds % 60
+        val safe = seconds.coerceAtLeast(0)
+        val h = safe / 3600
+        val m = (safe % 3600) / 60
+        val s = safe % 60
         return "%02d:%02d:%02d".format(h, m, s)
     }
 
@@ -396,16 +401,22 @@ object OscCalculatorEngine {
         val errors = mutableListOf<String>()
         val isSfc = cannonOrigin == CannonOriginVariant.OSC_SFC
 
+        if (!origin.x.isFinite() || !origin.y.isFinite() || !origin.z.isFinite() ||
+            !target.x.isFinite() || !target.y.isFinite() || !target.z.isFinite()
+        ) {
+            return ValidationResult(false, listOf("Coordinates must be finite numbers"))
+        }
+
         // Origin ÷16 alignment applies to OSC Mk6 / MS only (not SFC)
         if (!isSfc) {
-            if (origin.x.toInt() % 16 != 0) {
-                errors.add("Origin X (${origin.x.toInt()}) must be divisible by 16")
+            if (origin.x.toLong() % 16L != 0L) {
+                errors.add("Origin X (${origin.x.toLong()}) must be divisible by 16")
             }
-            if (origin.y.toInt() % 16 != 0) {
-                errors.add("Origin Y (${origin.y.toInt()}) must be divisible by 16")
+            if (origin.y.toLong() % 16L != 0L) {
+                errors.add("Origin Y (${origin.y.toLong()}) must be divisible by 16")
             }
-            if (origin.z.toInt() % 16 != 0) {
-                errors.add("Origin Z (${origin.z.toInt()}) must be divisible by 16")
+            if (origin.z.toLong() % 16L != 0L) {
+                errors.add("Origin Z (${origin.z.toLong()}) must be divisible by 16")
             }
         }
 

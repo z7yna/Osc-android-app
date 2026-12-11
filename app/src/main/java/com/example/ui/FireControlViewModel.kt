@@ -3,6 +3,8 @@ package com.example.ui
 import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.HistoryLoadResult
 import com.example.data.MK6Memory
 import com.example.data.MSMemory
 import com.example.data.ModePreferencesManager
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class ScreenMode {
     INPUT,
@@ -27,6 +30,14 @@ enum class ScreenMode {
 enum class HapticEvent {
     CALCULATION_SUCCESS,
     HISTORY_SELECTED
+}
+
+@Immutable
+sealed class HistoryListState {
+    data object Loading : HistoryListState()
+    data object Empty : HistoryListState()
+    data class Ready(val entries: List<FiringHistoryEntry>) : HistoryListState()
+    data class Error(val message: String) : HistoryListState()
 }
 
 @Immutable
@@ -50,7 +61,8 @@ data class FireControlUiState(
     val calculationResult: CalculationResult? = null,
     val validationResult: ValidationResult = ValidationResult(true, emptyList()),
     val errorMessage: String? = null,
-    val history: List<FiringHistoryEntry> = emptyList()
+    val history: List<FiringHistoryEntry> = emptyList(),
+    val historyState: HistoryListState = HistoryListState.Empty
 ) {
     val origin: Coordinates
         get() = Coordinates(
@@ -121,8 +133,24 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
         recomputeValidation()
     }
 
+    private fun toHistoryState(loadResult: HistoryLoadResult): Pair<List<FiringHistoryEntry>, HistoryListState> {
+        return when (loadResult) {
+            is HistoryLoadResult.Success -> {
+                if (loadResult.entries.isEmpty()) {
+                    emptyList<FiringHistoryEntry>() to HistoryListState.Empty
+                } else {
+                    loadResult.entries to HistoryListState.Ready(loadResult.entries)
+                }
+            }
+            is HistoryLoadResult.Error -> {
+                emptyList<FiringHistoryEntry>() to HistoryListState.Error(loadResult.message)
+            }
+        }
+    }
+
     private fun loadStateForVariant(variant: CannonOriginVariant): FireControlUiState {
         val mem = getMemoryForVariant(variant)
+        val (loadedHistory, loadedHistoryState) = toHistoryState(mem.loadHistoryResult())
         val draft = FireControlUiState(
             cannonVariant = variant,
             fireMode = mem.fireMode,
@@ -138,7 +166,8 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             stabDepthStr = mem.stabDepth.toString(),
             magazineSlotStr = mem.magazineSlot.toString(),
             screenMode = mem.screenMode,
-            history = mem.getHistory()
+            history = loadedHistory,
+            historyState = loadedHistoryState
         )
 
         val validation = try {
@@ -187,6 +216,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             screenMode = restoredScreen,
             calculationResult = restoredResult,
             validationResult = validation,
+            errorMessage = null,
             activeField = null,
             isPasscodeDrawerOpen = false
         )
@@ -286,13 +316,23 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     fun onDigitPress(digit: String) {
         val currentField = _uiState.value.activeField ?: return
         val currentVal = _uiState.value.getFieldValue(currentField)
+        val maxDigits = when (currentField) {
+            ActiveField.PASSCODE,
+            ActiveField.NUKE_SIZE,
+            ActiveField.STAB_DEPTH,
+            ActiveField.MAGAZINE_SLOT -> 4
+            else -> 8
+        }
 
         val newVal = if (currentVal == "0" && digit != ".") {
             digit
         } else if (currentVal == "-0" && digit != ".") {
             "-$digit"
+        } else if (digit == "." && (currentVal.contains(".") || !currentField.allowsDecimal)) {
+            currentVal
         } else {
-            if (digit == "." && currentVal.contains(".")) currentVal else currentVal + digit
+            val digitCount = currentVal.count { it.isDigit() }
+            if (digitCount >= maxDigits) currentVal else currentVal + digit
         }
 
         updateFieldValue(currentField, newVal)
@@ -333,16 +373,16 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     private fun updateFieldValue(field: ActiveField, value: String) {
         _uiState.update { state ->
             when (field) {
-                ActiveField.ORIGIN_X -> state.copy(originXStr = value)
-                ActiveField.ORIGIN_Y -> state.copy(originYStr = value)
-                ActiveField.ORIGIN_Z -> state.copy(originZStr = value)
-                ActiveField.TARGET_X -> state.copy(targetXStr = value)
-                ActiveField.TARGET_Y -> state.copy(targetYStr = value)
-                ActiveField.TARGET_Z -> state.copy(targetZStr = value)
-                ActiveField.PASSCODE -> state.copy(passcodeStr = value)
-                ActiveField.NUKE_SIZE -> state.copy(nukeSizeStr = value)
-                ActiveField.STAB_DEPTH -> state.copy(stabDepthStr = value)
-                ActiveField.MAGAZINE_SLOT -> state.copy(magazineSlotStr = value)
+                ActiveField.ORIGIN_X -> state.copy(originXStr = value, errorMessage = null)
+                ActiveField.ORIGIN_Y -> state.copy(originYStr = value, errorMessage = null)
+                ActiveField.ORIGIN_Z -> state.copy(originZStr = value, errorMessage = null)
+                ActiveField.TARGET_X -> state.copy(targetXStr = value, errorMessage = null)
+                ActiveField.TARGET_Y -> state.copy(targetYStr = value, errorMessage = null)
+                ActiveField.TARGET_Z -> state.copy(targetZStr = value, errorMessage = null)
+                ActiveField.PASSCODE -> state.copy(passcodeStr = value, errorMessage = null)
+                ActiveField.NUKE_SIZE -> state.copy(nukeSizeStr = value, errorMessage = null)
+                ActiveField.STAB_DEPTH -> state.copy(stabDepthStr = value, errorMessage = null)
+                ActiveField.MAGAZINE_SLOT -> state.copy(magazineSlotStr = value, errorMessage = null)
             }
         }
         saveCurrentStateToMemory()
@@ -370,7 +410,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setFireMode(mode: FireMode) {
-        _uiState.update { it.copy(fireMode = mode) }
+        _uiState.update { it.copy(fireMode = mode, errorMessage = null) }
         saveCurrentStateToMemory()
         recomputeValidation()
     }
@@ -380,7 +420,8 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 passcodeStr = code.toString(),
                 activeField = null,
-                isPasscodeDrawerOpen = false
+                isPasscodeDrawerOpen = false,
+                errorMessage = null
             )
         }
         saveCurrentStateToMemory()
@@ -392,7 +433,8 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 nukeSizeStr = size.toString(),
                 activeField = null,
-                isPasscodeDrawerOpen = false
+                isPasscodeDrawerOpen = false,
+                errorMessage = null
             )
         }
         saveCurrentStateToMemory()
@@ -409,7 +451,8 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 originXStr = formatCoordString(origin.x),
                 originYStr = formatCoordString(origin.y),
-                originZStr = formatCoordString(origin.z)
+                originZStr = formatCoordString(origin.z),
+                errorMessage = null
             )
         }
         saveCurrentStateToMemory()
@@ -475,8 +518,12 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
             saveCurrentStateToMemory()
             val mem = getMemoryForVariant(state.cannonVariant)
 
+            val nowMs = System.currentTimeMillis()
+            val maxExistingId = _uiState.value.history.maxOfOrNull { it.id } ?: 0L
+            val uniqueEntryId = if (nowMs > maxExistingId) nowMs else maxExistingId + 1L
+
             val historyEntry = FiringHistoryEntry(
-                id = System.currentTimeMillis(),
+                id = uniqueEntryId,
                 cannonVariant = state.cannonVariant,
                 fireMode = state.fireMode,
                 originX = state.origin.x,
@@ -504,6 +551,7 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
                     validationResult = validation,
                     errorMessage = null,
                     history = updatedHistory,
+                    historyState = if (updatedHistory.isEmpty()) HistoryListState.Empty else HistoryListState.Ready(updatedHistory),
                     screenMode = ScreenMode.RESULTS
                 )
             }
@@ -549,35 +597,81 @@ class FireControlViewModel(application: Application) : AndroidViewModel(applicat
                 nukeSizeStr = entry.nukeSize.toString(),
                 stabDepthStr = entry.stabDepth.toString(),
                 magazineSlotStr = entry.magazineSlot.toString(),
+                calculationResult = null,
                 errorMessage = null,
                 screenMode = ScreenMode.INPUT
             )
         }
         saveCurrentStateToMemory()
         recomputeValidation()
+        _hapticEvents.tryEmit(HapticEvent.HISTORY_SELECTED)
     }
 
     fun clearHistory() {
         val state = _uiState.value
         val mem = getMemoryForVariant(state.cannonVariant)
         val updated = mem.clearHistory()
-        _uiState.update { it.copy(history = updated) }
+        _uiState.update {
+            it.copy(
+                history = updated,
+                historyState = HistoryListState.Empty
+            )
+        }
+    }
+
+    fun retryLoadHistory() {
+        val variant = _uiState.value.cannonVariant
+        _uiState.update { it.copy(historyState = HistoryListState.Loading) }
+        viewModelScope.launch {
+            try {
+                val mem = getMemoryForVariant(variant)
+                val (entries, resolvedState) = toHistoryState(mem.loadHistoryResult())
+                _uiState.update { current ->
+                    if (current.cannonVariant == variant) {
+                        current.copy(history = entries, historyState = resolvedState)
+                    } else {
+                        current
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update { current ->
+                    if (current.cannonVariant == variant) {
+                        current.copy(
+                            history = emptyList(),
+                            historyState = HistoryListState.Error(e.message ?: "Failed to reload firing history.")
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
     }
 
     private fun formatCoordString(value: Double): String {
         if (!value.isFinite()) return "0"
-        return if (value % 1.0 == 0.0) {
-            value.toInt().toString()
+        val normalized = if (value == -0.0) 0.0 else value
+        return if (normalized % 1.0 == 0.0 && normalized in -99999999.0..99999999.0) {
+            normalized.toLong().toString()
         } else {
-            value.toString()
+            normalized.toString()
         }
     }
 
     fun openHistory() {
+        val currentState = _uiState.value
+        val mem = getMemoryForVariant(currentState.cannonVariant)
+        val refreshed = if (currentState.historyState is HistoryListState.Error || currentState.historyState is HistoryListState.Loading) {
+            toHistoryState(mem.loadHistoryResult())
+        } else {
+            currentState.history to currentState.historyState
+        }
         _uiState.update {
             it.copy(
                 activeField = null,
                 isPasscodeDrawerOpen = false,
+                history = refreshed.first,
+                historyState = refreshed.second,
                 screenMode = ScreenMode.HISTORY
             )
         }

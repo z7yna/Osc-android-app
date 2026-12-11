@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,7 +77,8 @@ fun PasscodePickerBottomSheet(
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
-    val passcodes = remember { ValidPasscodes.LIST.sorted() }
+    val passcodes = remember { ValidPasscodes.LIST.distinct().sorted() }
+    val gridState = rememberLazyGridState()
 
     val sheetTransition = updateTransition(targetState = isVisible, label = "PasscodeContainerTransform")
     // Hold as State<Float> without delegation so reading inside graphicsLayer / drawWithCache never recomposes!
@@ -137,11 +139,12 @@ fun PasscodePickerBottomSheet(
         )
 
         val safeTopDp = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
-        val availableSafeHeight = (maxHeight - safeTopDp - 8.dp).coerceAtLeast(180.dp)
+        val minSheetH = minOf(120.dp, maxHeight)
+        val availableSafeHeight = (maxHeight - safeTopDp - 6.dp).coerceAtLeast(minSheetH)
         val targetWidth = minOf(maxWidth, 600.dp)
         val targetLeft = ((maxWidth - targetWidth) / 2f).coerceAtLeast(0.dp)
         val targetHeight = (maxHeight * if (metrics.isCompactHeight) 0.90f else 0.75f)
-            .coerceIn(180.dp, availableSafeHeight)
+            .coerceIn(minSheetH, availableSafeHeight)
         val targetTop = (maxHeight - targetHeight).coerceAtLeast(safeTopDp)
 
         val maxWidthPx = with(density) { maxWidth.toPx() }
@@ -203,9 +206,6 @@ fun PasscodePickerBottomSheet(
                         translationY = lerp(startCenterY - targetCenterY, 0f, p)
                     }
                     alpha = if (reducedMotion) p else (p / 0.14f).coerceIn(0f, 1f)
-                    shadowElevation = (8f + 24f * p).dp.toPx()
-                    ambientShadowColor = AmoledBlack
-                    spotShadowColor = LiveRed.copy(alpha = 0.65f * p)
                     shape = sheetShape
                     clip = true
                 }
@@ -386,18 +386,6 @@ fun PasscodePickerBottomSheet(
                         diameter = 38.dp,
                         testTagName = "close_passcode_drawer"
                     ) { closeVisualState ->
-                        val closeRotation = remember { Animatable(0f) }
-                        val pressed = closeVisualState.isPressedState
-                        LaunchedEffect(pressed, closeVisualState.reducedMotion) {
-                            if (closeVisualState.reducedMotion) {
-                                closeRotation.snapTo(0f)
-                            } else {
-                                closeRotation.animateTo(
-                                    targetValue = if (pressed) 18f else 0f,
-                                    animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium)
-                                )
-                            }
-                        }
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close passcodes drawer",
@@ -407,7 +395,11 @@ fun PasscodePickerBottomSheet(
                                 .graphicsLayer {
                                     scaleX = closeVisualState.iconScale
                                     scaleY = closeVisualState.iconScale
-                                    rotationZ = closeRotation.value
+                                    rotationZ = if (closeVisualState.reducedMotion) {
+                                        0f
+                                    } else {
+                                        18f * closeVisualState.highlightFactor.coerceIn(0f, 1f)
+                                    }
                                 }
                         )
                     }
@@ -415,26 +407,43 @@ fun PasscodePickerBottomSheet(
 
                 Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 10.dp else 16.dp))
 
-                // Adaptive Grid of Passcodes with stable item keys
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = if (metrics.isCompactWidth) 78.dp else 94.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 8.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .testTag("passcode_grid")
-                ) {
-                    items(passcodes, key = { it }) { code ->
-                        val isSelected = code == currentPasscode
-                        PasscodeCell(
-                            passcode = code,
-                            isSelected = isSelected,
-                            onClick = {
-                                onSelectPasscode(code)
-                                onDismiss()
-                            }
+                // Adaptive Grid of Passcodes with preserved scroll state & stable keys
+                if (passcodes.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "NO PASSCODES AVAILABLE",
+                            style = OscTextStyles.SectionTitle,
+                            color = SecondaryText,
+                            textAlign = TextAlign.Center
                         )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = if (metrics.isCompactWidth) 78.dp else 94.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompactWidth) 8.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("passcode_grid")
+                    ) {
+                        items(passcodes, key = { it }) { code ->
+                            val isSelected = code == currentPasscode
+                            PasscodeCell(
+                                passcode = code,
+                                isSelected = isSelected,
+                                onClick = {
+                                    onSelectPasscode(code)
+                                    onDismiss()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -462,7 +471,7 @@ private fun PasscodeCell(
             animationSpec = if (reducedMotion) tween(80) else OscMotion.microSpring()
         )
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = Modifier
@@ -477,7 +486,7 @@ private fun PasscodeCell(
                 if (w <= 1f || h <= 1f) {
                     return@drawWithCache onDrawBehind {}
                 }
-                val r = 16.dp.toPx()
+                val r = 20.dp.toPx()
                 val cr = CornerRadius(r, r)
                 val restingFillBrush = Brush.verticalGradient(
                     colors = listOf(Color(0xD918181F), Color(0xEB0C0C10))
@@ -556,7 +565,7 @@ private fun PasscodeCell(
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
-                cornerRadius = 16.dp,
+                cornerRadius = 20.dp,
                 pulseColor = RootLightRed
             )
             .liquidGlassClickable(

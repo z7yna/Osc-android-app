@@ -36,15 +36,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.CannonOriginVariant
 import com.example.domain.SfcTerminal
-import com.example.domain.Vector3I
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.ChromaticCyanEdge
 import com.example.ui.theme.ColBlueDark
@@ -63,7 +60,6 @@ import com.example.ui.theme.LedRedOn
 import com.example.ui.theme.LiveRed
 import com.example.ui.theme.LocalPopupMetrics
 import com.example.ui.theme.LocalReducedMotion
-import com.example.ui.theme.MutedText
 import com.example.ui.theme.OscMotion
 import com.example.ui.theme.OscTextStyles
 import com.example.ui.theme.RootLightRed
@@ -72,27 +68,7 @@ import com.example.ui.theme.Row2
 import com.example.ui.theme.Row3
 import com.example.ui.theme.Row4
 import com.example.ui.theme.Row5
-import com.example.ui.theme.SecondaryText
 import kotlin.math.min
-
-private data class PunchCardBank(
-    val code: String,
-    val startCol: Int,
-    val colCount: Int,
-    val accent: Color
-)
-
-private val MK6_BANKS = listOf(
-    PunchCardBank("CZ", startCol = 0, colCount = 3, accent = ColBlueDark),
-    PunchCardBank("FZ", startCol = 3, colCount = 1, accent = ColBlueLight),
-    PunchCardBank("Y", startCol = 4, colCount = 2, accent = ColGreen),
-    PunchCardBank("FX", startCol = 6, colCount = 1, accent = ColYellow),
-    PunchCardBank("CX", startCol = 7, colCount = 3, accent = ColOrange),
-    PunchCardBank("PLD", startCol = 10, colCount = 1, accent = ColRed),
-    PunchCardBank("KEY", startCol = 11, colCount = 2, accent = ColBrown)
-)
-
-private val MK6_BANK_BOUNDARY_COLS = intArrayOf(3, 4, 6, 7, 10, 11)
 
 private val MK6_COLUMN_COLORS = listOf(
     ColBlueDark, ColBlueDark, ColBlueDark,
@@ -113,24 +89,12 @@ fun LedMatrixDisplay(
     sfcTerminal: SfcTerminal?,
     cannonVariant: CannonOriginVariant,
     isValid: Boolean,
-    modifier: Modifier = Modifier,
-    passcode: Int = 940,
-    coarse: Vector3I = Vector3I(0, 0, 0),
-    fine: Vector3I = Vector3I(0, 0, 0)
+    modifier: Modifier = Modifier
 ) {
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
     val activeSfcTerminal = if (cannonVariant == CannonOriginVariant.OSC_SFC) sfcTerminal else null
     val isSfcDisplay = activeSfcTerminal != null
-
-    val activeBits = remember(binaryGrid, activeSfcTerminal) {
-        if (activeSfcTerminal != null) {
-            activeSfcTerminal.orangeBits.count { it == 1 } + activeSfcTerminal.blueBits.count { it == 1 }
-        } else {
-            binaryGrid.sumOf { row -> row.count { it == 1 } }
-        }
-    }
-    val totalBits = if (isSfcDisplay) 30 else 65
 
     GlassCard(
         modifier = modifier
@@ -139,7 +103,6 @@ fun LedMatrixDisplay(
         borderColor = if (isValid) Crimson else LiveRed,
         isHighlighted = true
     ) {
-        // Instrument Header: Title + Bit Count Capsule + READY/ERROR Status
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -148,60 +111,28 @@ fun LedMatrixDisplay(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             AnimatedContent(
-                targetState = cannonVariant == CannonOriginVariant.OSC_SFC,
+                targetState = isSfcDisplay,
                 transitionSpec = { OscMotion.panelCrossfade(reducedMotion) },
                 label = "MatrixTitleTransition",
-                modifier = Modifier.padding(end = 6.dp)
-            ) { isSfcTitle ->
-                Column {
-                    Text(
-                        text = if (isSfcTitle) {
-                            "SFC DUAL-CHANNEL TERMINAL"
-                        } else {
-                            "BINARY PUNCH-CARD MATRIX (5×13)"
-                        },
-                        style = OscTextStyles.SectionTitle,
-                        fontSize = if (metrics.isCompactWidth) 12.sp else OscTextStyles.SectionTitle.fontSize,
-                        color = HighlightWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (isSfcTitle) {
-                            "DUAL 15-BIT MAGNITUDE CHANNELS"
-                        } else {
-                            "5×13 REDSTONE RELAY BANK · PUNCH MAP"
-                        },
-                        style = OscTextStyles.MicroLabel,
-                        fontSize = if (metrics.isVeryNarrowWidth) 7.5.sp else 8.5.sp,
-                        color = RootLightRed,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .padding(end = 6.dp)
+            ) { sfcTitle ->
+                Text(
+                    text = if (sfcTitle) {
+                        "SFC DUAL-CHANNEL TERMINAL"
+                    } else {
+                        "BINARY PUNCH CARD (5×13)"
+                    },
+                    style = OscTextStyles.SectionTitle,
+                    fontSize = if (metrics.isCompactWidth) 12.sp else OscTextStyles.SectionTitle.fontSize,
+                    color = HighlightWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xD9050508))
-                        .border(0.85.dp, RootLightRed.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "$activeBits/$totalBits ON",
-                        style = OscTextStyles.NumericCompact,
-                        fontSize = 9.5.sp,
-                        color = HighlightWhite
-                    )
-                }
-                StatusBadge(isValid = isValid)
-            }
+            StatusBadge(isValid = isValid)
         }
 
         AnimatedContent(
@@ -210,41 +141,29 @@ fun LedMatrixDisplay(
             label = "MatrixBodyTransition",
             modifier = Modifier.fillMaxWidth()
         ) { sfc ->
-            if (sfc && sfcTerminal != null) {
-                SfcTerminalDisplay(
-                    sfcTerminal = sfcTerminal,
-                    activeBits = activeBits
-                )
+            if (sfc && activeSfcTerminal != null) {
+                SfcTerminalDisplay(sfcTerminal = activeSfcTerminal)
             } else {
-                Mk6GridDisplay(
-                    binaryGrid = binaryGrid,
-                    activeBits = activeBits,
-                    passcode = passcode,
-                    coarse = coarse,
-                    fine = fine
-                )
+                Mk6GridDisplay(binaryGrid = binaryGrid)
             }
         }
     }
 }
 
 /**
- * Single-Canvas GPU-friendly 5×13 Digital Binary Punch Card Chassis.
- * Renders logical redstone bank headers (CZ, FZ, Y, FX, CX, PLD, KEY), recessed dark glass sockets,
- * luminous glass-jewel active diodes, chromatic pin bars, and compact telemetry summary in one pass.
+ * Clean circular-LED 5×13 Binary Punch Card rendered in a single batched Canvas pass:
+ * - Rounded obsidian Liquid Glass recessed well
+ * - Top & bottom 13 chromatic pin bars
+ * - 5×13 clean circular precision diodes (bright red lens core + dark obsidian sockets)
+ * - Right-hand circular row color indicators aligned with each row
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Mk6GridDisplay(
-    binaryGrid: List<List<Int>>,
-    activeBits: Int,
-    passcode: Int,
-    coarse: Vector3I,
-    fine: Vector3I
+    binaryGrid: List<List<Int>>
 ) {
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
-    val revealAnim = remember(binaryGrid) { Animatable(if (reducedMotion) 1f else 0.15f) }
+    val revealAnim = remember(binaryGrid) { Animatable(if (reducedMotion) 1f else 0.18f) }
     LaunchedEffect(binaryGrid, reducedMotion) {
         if (reducedMotion) {
             revealAnim.snapTo(1f)
@@ -253,110 +172,59 @@ private fun Mk6GridDisplay(
         }
     }
 
-    val chassisShape = RoundedCornerShape(16.dp)
-    val railLabelWidth = if (metrics.isVeryNarrowWidth) 16.dp else 20.dp
+    val wellShape = RoundedCornerShape(18.dp)
+    val rowIndicatorWidth = if (metrics.isVeryNarrowWidth) 14.dp else 18.dp
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(chassisShape)
+            .clip(wellShape)
             .drawWithCache {
-                val r = 16.dp.toPx()
+                val r = 18.dp.toPx()
                 val cr = CornerRadius(r, r)
                 val chassisBgBrush = Brush.verticalGradient(
-                    colors = listOf(Color(0xF5040407), Color(0xFA08080D), Color(0xFC040406))
+                    colors = listOf(Color(0xF5040407), Color(0xFA07070B), Color(0xFC030305))
                 )
-                val innerBevelBrush = Brush.verticalGradient(
+                val innerDepthBrush = Brush.verticalGradient(
                     colors = listOf(
-                        AmoledBlack.copy(alpha = 0.75f),
+                        AmoledBlack.copy(alpha = 0.72f),
                         Color.Transparent,
-                        HighlightWhite.copy(alpha = 0.05f)
+                        HighlightWhite.copy(alpha = 0.04f)
                     )
                 )
                 val rimBrush = Brush.verticalGradient(
                     colors = listOf(
                         HighlightWhite.copy(alpha = 0.24f),
-                        ChromaticCyanEdge.copy(alpha = 0.18f),
-                        RootLightRed.copy(alpha = 0.32f)
+                        ChromaticCyanEdge.copy(alpha = 0.16f),
+                        RootLightRed.copy(alpha = 0.34f)
                     )
                 )
                 val rimStroke = Stroke(width = 0.9.dp.toPx())
                 onDrawBehind {
                     drawRoundRect(brush = chassisBgBrush, cornerRadius = cr)
-                    drawRoundRect(brush = innerBevelBrush, cornerRadius = cr)
+                    drawRoundRect(brush = innerDepthBrush, cornerRadius = cr)
                     drawRoundRect(brush = rimBrush, cornerRadius = cr, style = rimStroke)
                 }
             }
             .padding(
-                horizontal = if (metrics.isCompactWidth) 8.dp else 11.dp,
-                vertical = if (metrics.isCompactHeight) 9.dp else 11.dp
+                horizontal = if (metrics.isCompactWidth) 9.dp else 12.dp,
+                vertical = if (metrics.isCompactHeight) 10.dp else 13.dp
             )
     ) {
-        // Logical Redstone Bank Header Strip (CZ · FZ · Y · FX · CX · PLD · KEY)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Spacer(modifier = Modifier.width(railLabelWidth))
-            Row(modifier = Modifier.weight(1f)) {
-                MK6_BANKS.forEach { bank ->
-                    Text(
-                        text = bank.code,
-                        style = OscTextStyles.MicroLabel.copy(
-                            fontSize = if (metrics.isVeryNarrowWidth) 6.5.sp else 7.5.sp,
-                            letterSpacing = 0.3.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = lerp(bank.accent, HighlightWhite, 0.45f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.weight(bank.colCount.toFloat())
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(railLabelWidth))
-        }
-
-        // Unified Row Labels + 5×13 Diode Matrix Canvas
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val matrixWidth = (maxWidth - railLabelWidth * 2).coerceAtLeast(100.dp)
-            val bulbSize = (matrixWidth / 16.5f).coerceIn(8.dp, 16.dp)
-            val headerBarHeight = 4.dp
-            val rowGap = if (metrics.isCompactHeight) 4.5.dp else 5.5.dp
-            val verticalGap = 6.dp
+            val matrixWidth = (maxWidth - rowIndicatorWidth - 6.dp).coerceAtLeast(100.dp)
+            val bulbSize = (matrixWidth / 15.8f).coerceIn(8.dp, 17.dp)
+            val pinBarHeight = if (metrics.isCompactHeight) 3.5.dp else 4.dp
+            val rowGap = if (metrics.isCompactHeight) 5.dp else 6.5.dp
+            val pinGap = if (metrics.isCompactHeight) 6.dp else 8.dp
             val totalRows = binaryGrid.size.coerceAtLeast(5)
-            val canvasHeight: Dp = headerBarHeight * 2 + verticalGap * 2 + bulbSize * totalRows + rowGap * (totalRows - 1)
+            val canvasHeight: Dp = pinBarHeight * 2 + pinGap * 2 + bulbSize * totalRows + rowGap * (totalRows - 1)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left Row Rail Indices (R1..R5)
-                Column(
-                    modifier = Modifier
-                        .width(railLabelWidth)
-                        .height(canvasHeight)
-                        .padding(vertical = headerBarHeight + verticalGap),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.Start
-                ) {
-                    for (rIdx in 0 until totalRows) {
-                        Text(
-                            text = "R${rIdx + 1}",
-                            style = OscTextStyles.MicroLabel.copy(
-                                fontSize = if (metrics.isVeryNarrowWidth) 6.5.sp else 7.5.sp,
-                                letterSpacing = 0.sp
-                            ),
-                            color = MutedText,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Single Batched 5×13 Matrix Diode Canvas
+                // Main 5×13 circular diode field + top/bottom chromatic pin bars
                 Canvas(
                     modifier = Modifier
                         .weight(1f)
@@ -371,53 +239,27 @@ private fun Mk6GridDisplay(
                     val slotW = w / colCount.toFloat()
                     val bulbPx = min(bulbSize.toPx(), slotW * 0.78f)
                     val bulbR = bulbPx * 0.5f
-                    val headerH = headerBarHeight.toPx()
-                    val headerW = (slotW * 0.62f).coerceIn(5.dp.toPx(), 14.dp.toPx())
-                    val vGapPx = verticalGap.toPx()
+                    val pinH = pinBarHeight.toPx()
+                    val pinW = (slotW * 0.64f).coerceIn(5.dp.toPx(), 14.dp.toPx())
+                    val pinGapPx = pinGap.toPx()
                     val rowGapPx = rowGap.toPx()
-                    val barCorner = CornerRadius(headerH * 0.5f, headerH * 0.5f)
-                    val diodeAreaTop = headerH + vGapPx * 0.5f
-                    val diodeAreaBottom = h - headerH - vGapPx * 0.5f
+                    val pinCorner = CornerRadius(pinH * 0.5f, pinH * 0.5f)
 
                     fun colCenterX(colIdx: Int): Float = slotW * (colIdx + 0.5f)
 
-                    // Subtle vertical hairline bank dividers between logical banks
-                    val dividerWidth = 0.75.dp.toPx()
-                    for (boundaryCol in MK6_BANK_BOUNDARY_COLS) {
-                        val divX = slotW * boundaryCol
-                        drawLine(
-                            color = Color(0x18FFFFFF),
-                            start = Offset(divX, diodeAreaTop),
-                            end = Offset(divX, diodeAreaBottom),
-                            strokeWidth = dividerWidth
-                        )
-                    }
-
-                    // Subtle horizontal row guide tracks behind bulbs
-                    var guideY = headerH + vGapPx + bulbR
-                    for (rIdx in 0 until totalRows) {
-                        drawLine(
-                            color = Color(0x12FFFFFF),
-                            start = Offset(slotW * 0.25f, guideY),
-                            end = Offset(w - slotW * 0.25f, guideY),
-                            strokeWidth = 0.6.dp.toPx()
-                        )
-                        guideY += bulbPx + rowGapPx
-                    }
-
-                    // Top Chromatic Pin Caps
+                    // Top chromatic pin bars
                     for (c in MK6_COLUMN_COLORS.indices) {
                         val cx = colCenterX(c)
                         drawRoundRect(
-                            color = MK6_COLUMN_COLORS[c].copy(alpha = 0.92f),
-                            topLeft = Offset(cx - headerW * 0.5f, 0f),
-                            size = Size(headerW, headerH),
-                            cornerRadius = barCorner
+                            color = MK6_COLUMN_COLORS[c].copy(alpha = 0.94f),
+                            topLeft = Offset(cx - pinW * 0.5f, 0f),
+                            size = Size(pinW, pinH),
+                            cornerRadius = pinCorner
                         )
                     }
 
-                    // 5×13 Precision Glass Diodes
-                    var yCursor = headerH + vGapPx
+                    // 5×13 circular precision LEDs
+                    var yCursor = pinH + pinGapPx
                     binaryGrid.forEach { row ->
                         row.forEachIndexed { colIdx, bit ->
                             if (colIdx < colCount) {
@@ -436,78 +278,68 @@ private fun Mk6GridDisplay(
                         yCursor += bulbPx + rowGapPx
                     }
 
-                    // Bottom Chromatic Pin Caps
-                    val bottomBarY = h - headerH
+                    // Mirrored bottom chromatic pin bars
+                    val bottomPinY = h - pinH
                     for (c in MK6_COLUMN_COLORS.indices) {
                         val cx = colCenterX(c)
                         drawRoundRect(
-                            color = MK6_COLUMN_COLORS[c].copy(alpha = 0.92f),
-                            topLeft = Offset(cx - headerW * 0.5f, bottomBarY),
-                            size = Size(headerW, headerH),
-                            cornerRadius = barCorner
+                            color = MK6_COLUMN_COLORS[c].copy(alpha = 0.94f),
+                            topLeft = Offset(cx - pinW * 0.5f, bottomPinY),
+                            size = Size(pinW, pinH),
+                            cornerRadius = pinCorner
                         )
                     }
                 }
 
-                // Right Row Hardware Mirror Ticks
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Clean right-hand circular row indicators
                 Canvas(
                     modifier = Modifier
-                        .width(railLabelWidth)
+                        .width(rowIndicatorWidth)
                         .height(canvasHeight)
                 ) {
-                    val headerH = headerBarHeight.toPx()
-                    val vGapPx = verticalGap.toPx()
+                    val pinH = pinBarHeight.toPx()
+                    val pinGapPx = pinGap.toPx()
                     val bulbPx = bulbSize.toPx()
                     val rowGapPx = rowGap.toPx()
-                    val tickW = min(size.width * 0.48f, 8.dp.toPx())
-                    val tickH = (bulbPx * 0.36f).coerceIn(3.dp.toPx(), 5.5.dp.toPx())
-                    val tickCorner = CornerRadius(tickH * 0.5f, tickH * 0.5f)
-                    val tickX = size.width - tickW
-                    var tickY = headerH + vGapPx + (bulbPx - tickH) * 0.5f
+                    val dotR = (min(size.width * 0.36f, bulbPx * 0.36f)).coerceIn(3.dp.toPx(), 5.5.dp.toPx())
+                    val dotCx = size.width - dotR - 1.dp.toPx()
+                    var cy = pinH + pinGapPx + bulbPx * 0.5f
+
                     for (rIdx in 0 until totalRows) {
                         val rowColor = MK6_ROW_COLORS.getOrElse(rIdx) { Row1 }
-                        drawRoundRect(
-                            color = rowColor,
-                            topLeft = Offset(tickX, tickY),
-                            size = Size(tickW, tickH),
-                            cornerRadius = tickCorner
+                        drawCircle(
+                            color = rowColor.copy(alpha = 0.25f),
+                            radius = dotR * 1.35f,
+                            center = Offset(dotCx, cy)
                         )
-                        tickY += bulbPx + rowGapPx
+                        drawCircle(
+                            color = rowColor,
+                            radius = dotR,
+                            center = Offset(dotCx, cy)
+                        )
+                        drawCircle(
+                            color = HighlightWhite.copy(alpha = 0.55f),
+                            radius = dotR,
+                            center = Offset(dotCx, cy),
+                            style = Stroke(width = 0.75.dp.toPx())
+                        )
+                        cy += bulbPx + rowGapPx
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Instrument Summary Footer Strip (CODE · COARSE · FINE · ACTIVE BITS)
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xC8030305))
-                .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            PunchCardFooterMetric(label = "KEY", value = "$passcode", accent = RootLightRed)
-            PunchCardFooterMetric(label = "CRS", value = "${coarse.x}·${coarse.y}·${coarse.z}")
-            PunchCardFooterMetric(label = "FINE", value = "${fine.x}·${fine.y}·${fine.z}")
-            PunchCardFooterMetric(label = "NODES", value = "$activeBits/65")
-        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SfcTerminalDisplay(
-    sfcTerminal: SfcTerminal,
-    activeBits: Int
+    sfcTerminal: SfcTerminal
 ) {
     val metrics = LocalPopupMetrics.current
     val reducedMotion = LocalReducedMotion.current
-    val revealAnim = remember(sfcTerminal) { Animatable(if (reducedMotion) 1f else 0.15f) }
+    val revealAnim = remember(sfcTerminal) { Animatable(if (reducedMotion) 1f else 0.18f) }
     LaunchedEffect(sfcTerminal, reducedMotion) {
         if (reducedMotion) {
             revealAnim.snapTo(1f)
@@ -516,37 +348,11 @@ private fun SfcTerminalDisplay(
         }
     }
 
-    val chassisShape = RoundedCornerShape(16.dp)
-    val orangeActive = remember(sfcTerminal.orangeBits) { sfcTerminal.orangeBits.count { it == 1 } }
-    val blueActive = remember(sfcTerminal.blueBits) { sfcTerminal.blueBits.count { it == 1 } }
-
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(chassisShape)
-            .drawWithCache {
-                val r = 16.dp.toPx()
-                val cr = CornerRadius(r, r)
-                val bgBrush = Brush.verticalGradient(
-                    colors = listOf(Color(0xF5040407), Color(0xFA08080D), Color(0xFC040406))
-                )
-                val rimBrush = Brush.verticalGradient(
-                    colors = listOf(
-                        HighlightWhite.copy(alpha = 0.24f),
-                        ChromaticCyanEdge.copy(alpha = 0.20f),
-                        RootLightRed.copy(alpha = 0.30f)
-                    )
-                )
-                val rimStroke = Stroke(width = 0.9.dp.toPx())
-                onDrawBehind {
-                    drawRoundRect(brush = bgBrush, cornerRadius = cr)
-                    drawRoundRect(brush = rimBrush, cornerRadius = cr, style = rimStroke)
-                }
-            }
-            .padding(if (metrics.isCompactWidth) 9.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp)
     ) {
-        SfcChannelBay(
+        SfcChannelStrip(
             channelName = "ORANGE",
             channelValue = sfcTerminal.orange,
             bits = sfcTerminal.orangeBits,
@@ -555,7 +361,7 @@ private fun SfcTerminalDisplay(
             revealProgress = revealAnim
         )
 
-        SfcChannelBay(
+        SfcChannelStrip(
             channelName = "BLUE",
             channelValue = sfcTerminal.blue,
             bits = sfcTerminal.blueBits,
@@ -563,26 +369,11 @@ private fun SfcTerminalDisplay(
             inactiveColor = Color(0xFF08121E),
             revealProgress = revealAnim
         )
-
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xC8030305))
-                .border(0.75.dp, Color(0x1EFFFFFF), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            PunchCardFooterMetric(label = "O-BITS", value = "$orangeActive/15", accent = LedOrangeOn)
-            PunchCardFooterMetric(label = "B-BITS", value = "$blueActive/15", accent = LedBlueOn)
-            PunchCardFooterMetric(label = "TOTAL", value = "$activeBits/30 ON", accent = RootLightRed)
-        }
     }
 }
 
 @Composable
-private fun SfcChannelBay(
+private fun SfcChannelStrip(
     channelName: String,
     channelValue: Int,
     bits: List<Int>,
@@ -592,14 +383,18 @@ private fun SfcChannelBay(
 ) {
     val metrics = LocalPopupMetrics.current
     val isNegative = channelValue < 0
+    val stripShape = RoundedCornerShape(16.dp)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xCC030305))
-            .border(0.8.dp, activeColor.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-            .padding(horizontal = if (metrics.isCompactWidth) 8.dp else 10.dp, vertical = 8.dp)
+            .clip(stripShape)
+            .background(Color(0xD8040407))
+            .border(0.9.dp, activeColor.copy(alpha = 0.34f), stripShape)
+            .padding(
+                horizontal = if (metrics.isCompactWidth) 10.dp else 12.dp,
+                vertical = if (metrics.isCompactHeight) 8.dp else 10.dp
+            )
     ) {
         val bulbSize = ((maxWidth - 16.dp) / 18.5f).coerceIn(8.dp, 15.dp)
 
@@ -612,126 +407,48 @@ private fun SfcChannelBay(
                 Text(
                     text = "$channelName: $channelValue",
                     style = OscTextStyles.NumericCompact,
-                    fontSize = if (metrics.isCompactWidth) 11.sp else 12.sp,
+                    fontSize = if (metrics.isCompactWidth) 11.5.sp else 12.5.sp,
                     color = activeColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(
-                        text = if (isNegative) "NEG (−)" else "POS (+)",
-                        style = OscTextStyles.MicroLabel,
-                        fontSize = 8.5.sp,
-                        color = if (isNegative) RootLightRed else HighlightWhite
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 15-bit nibble grouping header (14..12 | 11..8 | 7..4 | 3..0) matching 3+4+4+4 slots
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-            ) {
-                listOf("14..12" to 3f, "11..8" to 4f, "7..4" to 4f, "3..0" to 4f).forEach { (label, weight) ->
-                    Text(
-                        text = label,
-                        style = OscTextStyles.MicroLabel.copy(
-                            fontSize = if (metrics.isVeryNarrowWidth) 6.5.sp else 7.sp,
-                            letterSpacing = 0.2.sp
-                        ),
-                        color = MutedText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        modifier = Modifier.weight(weight)
-                    )
-                }
-            }
-
-            SfcChannelBitRowCanvas(
-                bits = bits,
-                activeColor = activeColor,
-                inactiveColor = inactiveColor,
-                bulbSize = bulbSize,
-                revealProgress = revealProgress
-            )
-        }
-    }
-}
-
-@Composable
-private fun SfcChannelBitRowCanvas(
-    bits: List<Int>,
-    activeColor: Color,
-    inactiveColor: Color,
-    bulbSize: Dp,
-    revealProgress: Animatable<Float, *>
-) {
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(bulbSize + 4.dp)
-    ) {
-        val count = bits.size
-        if (count == 0 || size.width <= 4f) return@Canvas
-        val slotW = size.width / count.toFloat()
-        val bulbPx = min(bulbSize.toPx(), slotW * 0.80f)
-        val r = bulbPx * 0.5f
-        val cy = size.height * 0.5f
-        val p = revealProgress.value.coerceIn(0f, 1f)
-
-        // Subtle nibble dividers after bit indices 2, 6, 10 (separating 3 | 4 | 4 | 4 bits)
-        for (boundary in intArrayOf(3, 7, 11)) {
-            if (boundary < count) {
-                val divX = slotW * boundary
-                drawLine(
-                    color = Color(0x20FFFFFF),
-                    start = Offset(divX, 1.dp.toPx()),
-                    end = Offset(divX, size.height - 1.dp.toPx()),
-                    strokeWidth = 0.75.dp.toPx()
+                Text(
+                    text = if (isNegative) "NEG (−)" else "POS (+)",
+                    style = OscTextStyles.MicroLabel,
+                    fontSize = 8.5.sp,
+                    color = if (isNegative) RootLightRed else HighlightWhite
                 )
             }
-        }
 
-        bits.forEachIndexed { idx, bit ->
-            val cx = slotW * (idx + 0.5f)
-            drawPrecisionDiode(
-                center = Offset(cx, cy),
-                radius = r,
-                onProgress = if (bit == 1) p else 0f,
-                activeColor = activeColor,
-                highlightCoreColor = HighlightWhite,
-                inactiveSocketColor = inactiveColor
-            )
-        }
-    }
-}
+            Spacer(modifier = Modifier.height(if (metrics.isCompactHeight) 6.dp else 8.dp))
 
-@Composable
-private fun PunchCardFooterMetric(
-    label: String,
-    value: String,
-    accent: Color = HighlightWhite
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "$label ",
-            style = OscTextStyles.MicroLabel,
-            fontSize = 8.sp,
-            color = MutedText
-        )
-        Text(
-            text = value,
-            style = OscTextStyles.NumericCompact,
-            fontSize = 10.sp,
-            color = accent
-        )
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(bulbSize + 4.dp)
+            ) {
+                val count = bits.size
+                if (count == 0 || size.width <= 4f) return@Canvas
+                val slotW = size.width / count.toFloat()
+                val bulbPx = min(bulbSize.toPx(), slotW * 0.80f)
+                val r = bulbPx * 0.5f
+                val cy = size.height * 0.5f
+                val p = revealProgress.value.coerceIn(0f, 1f)
+
+                bits.forEachIndexed { idx, bit ->
+                    val cx = slotW * (idx + 0.5f)
+                    drawPrecisionDiode(
+                        center = Offset(cx, cy),
+                        radius = r,
+                        onProgress = if (bit == 1) p else 0f,
+                        activeColor = activeColor,
+                        highlightCoreColor = HighlightWhite,
+                        inactiveSocketColor = inactiveColor
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -745,55 +462,55 @@ private fun DrawScope.drawPrecisionDiode(
 ) {
     if (radius <= 0.6f) return
 
-    // Recessed dark glass socket base
+    // Dark obsidian recessed socket rim
     drawCircle(
         color = Color(0xFF07070A),
-        radius = radius * 1.04f,
+        radius = radius * 1.05f,
         center = center
     )
 
     if (onProgress > 0.02f) {
-        // Luminous outer halo
+        // Subtle optical glow aura
         drawCircle(
-            color = activeColor.copy(alpha = 0.26f * onProgress),
+            color = activeColor.copy(alpha = 0.28f * onProgress),
             radius = radius * 1.44f,
             center = center
         )
-        // Rich active diode jewel body
+        // Saturated active circular LED body
         drawCircle(
             color = lerp(inactiveSocketColor, activeColor, onProgress),
             radius = radius * 0.94f,
             center = center
         )
-        // Soft luminous inner core
+        // Luminous inner center core
         drawCircle(
-            color = lerp(activeColor, highlightCoreColor, onProgress * 0.78f),
-            radius = radius * 0.54f,
+            color = lerp(activeColor, highlightCoreColor, onProgress * 0.72f),
+            radius = radius * 0.52f,
             center = center
         )
-        // Specular jewel catchlight
+        // Crisp glass specular catchlight
         drawCircle(
-            color = HighlightWhite.copy(alpha = 0.90f * onProgress),
+            color = HighlightWhite.copy(alpha = 0.88f * onProgress),
             radius = (radius * 0.21f).coerceAtLeast(1f),
             center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f)
         )
     } else {
-        // Recessed inactive socket lens + cathode center pin
+        // Dark obsidian off socket lens
         drawCircle(
             color = inactiveSocketColor,
             radius = radius * 0.92f,
             center = center
         )
         drawCircle(
-            color = Color(0x28FFFFFF),
-            radius = (radius * 0.24f).coerceAtLeast(0.8f),
+            color = Color(0x24FFFFFF),
+            radius = (radius * 0.22f).coerceAtLeast(0.8f),
             center = center
         )
     }
 
-    // Crisp rim bevel
+    // Precision circular bevel ring
     drawCircle(
-        color = lerp(Color(0x24FFFFFF), HighlightWhite.copy(alpha = 0.72f), onProgress),
+        color = lerp(Color(0x26FFFFFF), HighlightWhite.copy(alpha = 0.72f), onProgress),
         radius = (radius * 0.94f - 0.4.dp.toPx()).coerceAtLeast(0.5f),
         center = center,
         style = Stroke(width = 0.85.dp.toPx())

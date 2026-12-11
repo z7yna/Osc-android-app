@@ -17,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -116,14 +115,13 @@ private const val AGSL_ROOTS_FIELD_HELPERS = """
     ) {
         float2 d = p - orig;
         float u = d.x * dirX + d.y * dirY;
-        if (u < -0.02 || u > segLen + 0.02) return 0.0;
+        if (u <= 0.0 || u >= segLen) return 0.0;
         float v = -d.x * dirY + d.y * dirX;
-        if (abs(v) > 0.18) return 0.0;
+        if (abs(v) > 0.14) return 0.0;
 
         float t = clamp(u / max(segLen, 0.001), 0.0, 1.0);
-        float inSpan = step(0.0, u) * step(u, segLen);
         float wave = amp * (0.24 + 0.90 * t) * sin(t * freq * 3.14159 - time * speed + phase);
-        float dist = abs(v - wave) + (1.0 - inSpan) * 2.0;
+        float dist = abs(v - wave);
         float endFade = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.58, 1.0, t));
         float core = exp(-dist * 155.0) * endFade;
         float halo = exp(-dist * 34.0) * endFade * 0.34;
@@ -187,9 +185,10 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
     uniform float uPressJump;
 """ + AGSL_ROOTS_FIELD_HELPERS + """
     half4 main(float2 fragCoord) {
-        float2 size = max(uResolution, float2(1.0));
+        float2 size = max(uResolution, float2(4.0));
         float2 halfSize = size * 0.5;
-        float cornerR = clamp(uCornerRadius, 1.0, min(halfSize.x, halfSize.y) - 0.5);
+        float maxCorner = max(min(halfSize.x, halfSize.y) - 0.5, 1.01);
+        float cornerR = clamp(uCornerRadius, 1.0, maxCorner);
         float2 localP = fragCoord - halfSize;
 
         // Exact rounded-box SDF and analytic outward lens bevel normal
@@ -205,7 +204,7 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         }
 
         float rimDist = max(-sdf, 0.0);
-        float rimBand = max(uRimWidth, 10.0);
+        float rimBand = max(uRimWidth, 8.0);
         float bevelT = 1.0 - smoothstep(0.0, rimBand, rimDist);
         // Thick glass lens profile concentrated at outer edge & curved corners
         float bevelCurve = bevelT * bevelT * (0.35 + 0.65 * bevelT);
@@ -217,20 +216,22 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         float2 worldBase = fragCoord + uOffsetInRoot;
         float2 rootRes = max(uRootRes, size);
 
-        // Refracted backdrop sampling concentrated in curved lens bezel/corner zone;
-        // translucent obsidian interior lets real AmoledRedAtmosphereBackground shine through at zero shader cost
+        // Single-pass curved lens refraction + chromatic spectral dispersion at bezel/corners;
+        // translucent obsidian center lets real AmoledRedAtmosphereBackground shine through at zero cost
         float3 refractedBg = float3(0.0);
-        if (warpWeight > 0.012) {
+        if (warpWeight > 0.035) {
             float2 tang = float2(-n.y, n.x) * cornerLensBoost * bevelCurve * 6.5;
             float2 refractOffset = -n * (warpWeight * rimBand * 1.45) + tang;
-            float3 sHi = sampleRootsAtmosphere(worldBase + refractOffset * 1.32, rootRes, uParallaxY, uTime);
-            float3 sLo = sampleRootsAtmosphere(worldBase + refractOffset * 0.68, rootRes, uParallaxY, uTime);
-            refractedBg = float3(sHi.r, 0.5 * (sHi.g + sLo.g), sLo.b) * (0.48 + 0.62 * warpWeight);
+            float3 s = sampleRootsAtmosphere(worldBase + refractOffset, rootRes, uParallaxY, uTime);
+            float3 dispersed = s * float3(1.16, 0.94, 0.85) + float3(0.0, s.b * 0.18, s.r * 0.24) * cornerLensBoost;
+            refractedBg = mix(s, dispersed, warpWeight) * (0.48 + 0.62 * warpWeight);
         }
 
-        // Shape-responsive prism dispersion iridescence without expensive atan()
-        float bevelSharp = exp(-rimDist * 0.28);
-        float innerCaustic = exp(-abs(rimDist - rimBand * 0.34) * 0.34) * (0.45 + 0.55 * cornerLensBoost);
+        // Fast polynomial bezel falloffs & shape-responsive prism dispersion iridescence
+        float bevelFalloff = max(1.0 - rimDist * 0.14, 0.0);
+        float bevelSharp = bevelFalloff * bevelFalloff * bevelFalloff;
+        float causticBand = max(1.0 - abs(rimDist - rimBand * 0.34) * 0.18, 0.0);
+        float innerCaustic = (causticBand * causticBand) * (0.45 + 0.55 * cornerLensBoost);
         float phi = 0.8 + uPressJump * 1.4;
         float prismWave = 0.5 + 0.5 * (sin2 * cos(phi) + cos2 * sin(phi));
 
@@ -249,7 +250,8 @@ private const val PRISM_WARP_GLASS_SHADER_SRC = """
         float aspect = size.x / max(size.y, 1.0);
         float2 delta = float2((uv.x - touchNorm.x) * aspect, uv.y - touchNorm.y);
         float distTouchSq = dot(delta, delta);
-        float touchSpec = exp(-distTouchSq * (5.2 - uTouchGlow * 2.0));
+        float touchFalloff = max(1.0 - distTouchSq * (1.75 - 0.55 * uTouchGlow), 0.0);
+        float touchSpec = touchFalloff * touchFalloff * touchFalloff;
 
         float topSpec = (1.0 - smoothstep(0.0, 0.36, uv.y)) * (0.040 + 0.035 * uPressJump);
         float3 col = float3(0.008, 0.008, 0.012);
@@ -560,7 +562,13 @@ fun LiquidGlassSurface(
     val highlightAnim = remember { Animatable(if (isHighlighted) 1f else 0f) }
 
     LaunchedEffect(pointerTarget, isTouched, reducedMotion) {
-        val target = pointerTarget ?: Offset(boundsRef.widthPx * 0.24f, boundsRef.heightPx * 0.14f)
+        val restX = boundsRef.widthPx * 0.24f
+        val restY = boundsRef.heightPx * 0.14f
+        val target = pointerTarget ?: Offset(restX, restY)
+        if (!isTouched && boundsRef.widthPx > 0f && touchXAnim.value == 0f && touchYAnim.value == 0f) {
+            touchXAnim.snapTo(restX)
+            touchYAnim.snapTo(restY)
+        }
         val posSpec = if (reducedMotion) {
             tween<Float>(80)
         } else {
@@ -603,7 +611,7 @@ fun LiquidGlassSurface(
 
     val density = LocalDensity.current
     val cornerPx = with(density) { cornerRadius.toPx() }
-    val rimWidthPx = with(density) { 18.dp.toPx() }
+    val rimWidthPx = with(density) { 14.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -611,16 +619,8 @@ fun LiquidGlassSurface(
                 val pos = coords.positionInRoot()
                 boundsRef.leftPx = pos.x
                 boundsRef.topPx = pos.y
-                val newW = coords.size.width.toFloat()
-                val newH = coords.size.height.toFloat()
-                if (boundsRef.widthPx == 0f && newW > 0f && !isTouched) {
-                    // Seed resting highlight position seamlessly without extra frame delay
-                    boundsRef.widthPx = newW
-                    boundsRef.heightPx = newH
-                } else {
-                    boundsRef.widthPx = newW
-                    boundsRef.heightPx = newH
-                }
+                boundsRef.widthPx = coords.size.width.toFloat()
+                boundsRef.heightPx = coords.size.height.toFloat()
             }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -637,12 +637,6 @@ fun LiquidGlassSurface(
                     }
                 }
             }
-            .shadow(
-                elevation = if (isHighlighted) 18.dp else 10.dp,
-                shape = shape,
-                ambientColor = AmoledBlack,
-                spotColor = if (isHighlighted) LiveRed.copy(alpha = 0.36f) else Crimson.copy(alpha = 0.18f)
-            )
             .clip(shape)
             .drawWithCache {
                 val w = size.width
@@ -730,6 +724,15 @@ fun LiquidGlassSurface(
                         Color.Transparent
                     )
                 )
+                val fallbackTouchUnitBrush = Brush.radialGradient(
+                    colors = listOf(
+                        RootLightRed.copy(alpha = 0.24f),
+                        LiveRed.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = Offset.Zero,
+                    radius = 1f
+                )
                 val innerDepthStroke = Stroke(width = 2.6.dp.toPx())
                 val innerLipStroke = Stroke(width = 0.9.dp.toPx())
                 val baseRimWidthPx = 1.05.dp.toPx()
@@ -739,7 +742,7 @@ fun LiquidGlassSurface(
                 val lineInset = min(clampedCorner * 0.62f, w * 0.3f)
 
                 onDrawWithContent {
-                    if (w <= 1f || h <= 1f) {
+                    if (w <= 4f || h <= 4f) {
                         drawContent()
                         return@onDrawWithContent
                     }
@@ -760,27 +763,39 @@ fun LiquidGlassSurface(
                         prismShader != null &&
                         prismBrush != null
                     ) {
-                        try {
-                            val rootW = (backdropState?.rootWidthPx ?: w).coerceAtLeast(w)
-                            val rootH = (backdropState?.rootHeightPx ?: h).coerceAtLeast(h)
-                            val parallaxY = ((backdropState?.currentParallax ?: 0f).coerceIn(0f, 1.5f) - 0.5f) * rootH * 0.08f
-                            val rootsTime = backdropState?.currentRootsPhase ?: 0f
+                        val rootW = (backdropState?.rootWidthPx ?: w).coerceAtLeast(w)
+                        val rootH = (backdropState?.rootHeightPx ?: h).coerceAtLeast(h)
+                        val parallaxY = ((backdropState?.currentParallax ?: 0f).coerceIn(0f, 1.5f) - 0.5f) * rootH * 0.08f
+                        val rootsTime = backdropState?.currentRootsPhase ?: 0f
+                        val leftPx = boundsRef.leftPx
+                        val topPx = boundsRef.topPx
 
-                            prismShader.setFloatUniform("uResolution", w, h)
-                            prismShader.setFloatUniform("uOffsetInRoot", boundsRef.leftPx, boundsRef.topPx)
-                            prismShader.setFloatUniform("uRootRes", rootW, rootH)
-                            prismShader.setFloatUniform("uCornerRadius", clampedCorner)
-                            prismShader.setFloatUniform("uRimWidth", rimWidthPx)
-                            prismShader.setFloatUniform("uParallaxY", parallaxY)
-                            prismShader.setFloatUniform("uTime", rootsTime)
-                            prismShader.setFloatUniform("uTouch", touchPos.x, touchPos.y)
-                            prismShader.setFloatUniform("uTouchGlow", tGlow)
-                            prismShader.setFloatUniform("uHighlight", hFactor)
-                            prismShader.setFloatUniform("uPressJump", jumpProgress)
-                            drawRect(brush = prismBrush)
-                            renderedShader = true
-                        } catch (_: Throwable) {
-                            renderedShader = false
+                        val uniformsFinite = w.isFinite() && h.isFinite() &&
+                            rootW > 4f && rootH > 4f &&
+                            leftPx.isFinite() && topPx.isFinite() &&
+                            clampedCorner.isFinite() && rimWidthPx.isFinite() &&
+                            parallaxY.isFinite() && rootsTime.isFinite() &&
+                            touchPos.x.isFinite() && touchPos.y.isFinite() &&
+                            tGlow.isFinite() && hFactor.isFinite() && jumpProgress.isFinite()
+
+                        if (uniformsFinite) {
+                            try {
+                                prismShader.setFloatUniform("uResolution", w, h)
+                                prismShader.setFloatUniform("uOffsetInRoot", leftPx, topPx)
+                                prismShader.setFloatUniform("uRootRes", rootW, rootH)
+                                prismShader.setFloatUniform("uCornerRadius", clampedCorner)
+                                prismShader.setFloatUniform("uRimWidth", rimWidthPx)
+                                prismShader.setFloatUniform("uParallaxY", parallaxY)
+                                prismShader.setFloatUniform("uTime", rootsTime)
+                                prismShader.setFloatUniform("uTouch", touchPos.x, touchPos.y)
+                                prismShader.setFloatUniform("uTouchGlow", tGlow)
+                                prismShader.setFloatUniform("uHighlight", hFactor)
+                                prismShader.setFloatUniform("uPressJump", jumpProgress)
+                                drawRect(brush = prismBrush)
+                                renderedShader = true
+                            } catch (_: Throwable) {
+                                renderedShader = false
+                            }
                         }
                     }
 
@@ -804,11 +819,19 @@ fun LiquidGlassSurface(
                             center = Offset(w - clampedCorner * 0.6f, h - clampedCorner * 0.6f)
                         )
                         if (tGlow > 0.01f || hFactor > 0.01f) {
-                            drawFallbackTouchGlow(
-                                touchPos = touchPos,
-                                touchGlow = tGlow,
-                                highlightFactor = hFactor
-                            )
+                            val touchRadius = (min(w, h) * (0.50f + 0.18f * hFactor)).coerceAtLeast(1f)
+                            val fallbackAlpha = (0.30f + 0.55f * tGlow + 0.25f * hFactor).coerceIn(0f, 1f)
+                            withTransform({
+                                translate(left = touchPos.x, top = touchPos.y)
+                                scale(scaleX = touchRadius, scaleY = touchRadius, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = fallbackTouchUnitBrush,
+                                    radius = 1f,
+                                    center = Offset.Zero,
+                                    alpha = fallbackAlpha
+                                )
+                            }
                         }
                     }
 
@@ -867,29 +890,6 @@ fun LiquidGlassSurface(
     )
 }
 
-private fun DrawScope.drawFallbackTouchGlow(
-    touchPos: Offset,
-    touchGlow: Float,
-    highlightFactor: Float
-) {
-    val w = size.width
-    val h = size.height
-    if (w <= 1f || h <= 1f) return
-    val touchRadius = (min(w, h) * (0.50f + 0.18f * highlightFactor)).coerceAtLeast(1f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                RootLightRed.copy(alpha = (0.06f + 0.18f * touchGlow + 0.06f * highlightFactor).coerceIn(0f, 1f)),
-                LiveRed.copy(alpha = (0.04f + 0.10f * touchGlow + 0.07f * highlightFactor).coerceIn(0f, 1f)),
-                Color.Transparent
-            ),
-            center = touchPos,
-            radius = touchRadius
-        ),
-        radius = touchRadius,
-        center = touchPos
-    )
-}
 
 // ---------------------------------------------------------------------------
 // 3. Circular PLAY Control with Prism Warp Edge + Press-and-Jump Physics
@@ -1040,12 +1040,6 @@ fun LiquidCircularPlayButton(
                             }
                         }
                     }
-                    .shadow(
-                        elevation = if (enabled) 10.dp else 3.dp,
-                        shape = CircleShape,
-                        ambientColor = AmoledBlack,
-                        spotColor = if (enabled) LiveRed.copy(alpha = 0.65f) else DeepRed
-                    )
                     .clip(CircleShape)
                     .liquidGlassClickable(
                         enabled = enabled,

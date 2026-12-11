@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -91,11 +90,11 @@ fun GlassCard(
 // CATEGORY 1: ACTION BUTTONS (Primary/Secondary Full & Compact Inline Actions)
 // ===========================================================================
 
-private val ACTION_CORNER = 16.dp
-private val COMPACT_ACTION_CORNER = 11.dp
+private val ACTION_CORNER = 23.dp
+private val COMPACT_ACTION_CORNER = 16.dp
 
 /**
- * Primary / Secondary full-width Prism Glass Action Button (`RoundedCornerShape(16.dp)`).
+ * Primary / Secondary full-width Prism Glass Action Button (`RoundedCornerShape(23.dp)`).
  * Uses `drawWithCache` and `Animatable` so touch-down compression and jump produce zero recompositions.
  */
 @Composable
@@ -163,16 +162,6 @@ fun GlassActionButton(
                     }
                 }
             }
-            .shadow(
-                elevation = if (!enabled) 2.dp else if (isPrimaryRed) 10.dp else 5.dp,
-                shape = shape,
-                ambientColor = AmoledBlack,
-                spotColor = if (isPrimaryRed) {
-                    Crimson.copy(alpha = if (enabled) 0.48f else 0.12f)
-                } else {
-                    Crimson.copy(alpha = if (enabled) 0.18f else 0f)
-                }
-            )
             .clip(shape)
             .drawWithCache {
                 val w = size.width
@@ -390,9 +379,9 @@ fun GlassActionButton(
 }
 
 /**
- * Compact Inline Action Button (`RoundedCornerShape(10.dp)`) designed for header & sub-row controls
- * (`SPAWN`, `0, 64, 0`, `VIEW ALL`, `CODE ...`) with crisp proportions, tight alignment,
- * and zero vertical bloat inside card headers.
+ * Compact Inline Action Button (`RoundedCornerShape(16.dp)`) designed for header & sub-row controls
+ * (`SPAWN`, `0, 64, 0`, `VIEW ALL`, `CODE ...`) with soft semi-circular ends and crisp alignment
+ * inside card headers.
  */
 @Composable
 fun LiquidCompactActionButton(
@@ -621,156 +610,84 @@ fun <T> LiquidGlassSegmentedControl(
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
 
-    val outerRadius = if (compact) 12.dp else 16.dp
+    val outerRadius = if (compact) 16.dp else 19.dp
     val trackPadding = if (compact) 2.5.dp else 3.dp
-    val innerRadius = outerRadius - trackPadding // True concentric corner match: 16->13dp, 12->9.5dp
+    val innerRadius = outerRadius - trackPadding // Concentric semi-circular match: 19->16dp, 16->13.5dp
     val segmentHeight = if (compact) 32.dp else 38.dp
     val gap = 2.dp
 
     val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
-    var trackWidthPx by remember { mutableIntStateOf(0) }
     val gapPx = with(density) { gap.toPx() }
-    val slotWidthPx = if (trackWidthPx > 0) {
-        ((trackWidthPx.toFloat() - gapPx * (items.size - 1)) / items.size.toFloat()).coerceAtLeast(0f)
-    } else {
-        0f
-    }
-    val targetIndicatorXPx = (slotWidthPx + gapPx) * selectedIndex
-
-    // Keep State<Float> reference and read inside graphicsLayer / DrawScope -> zero recomposition per frame!
-    val indicatorXPxState = animateFloatAsState(
-        targetValue = targetIndicatorXPx,
-        animationSpec = if (reducedMotion) {
-            tween(80)
-        } else {
-            spring(dampingRatio = 0.82f, stiffness = 430f)
-        },
-        label = "SegmentedIndicatorSlidePx"
-    )
+    val indicatorXPxAnim = remember { Animatable(0f) }
+    var lastSelectedIndex by remember { mutableIntStateOf(selectedIndex) }
+    var initializedTrack by remember { mutableStateOf(false) }
 
     val outerShape = RoundedCornerShape(outerRadius)
     val innerShape = RoundedCornerShape(innerRadius)
 
     val containerContent: @Composable BoxScope.() -> Unit = {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(segmentHeight)
-                .onSizeChanged { trackWidthPx = it.width }
-                .drawWithCache {
-                    val dividerW = 1.dp.toPx()
-                    val dividerH = (if (compact) 13.dp else 16.dp).toPx()
-                    val dividerTop = (size.height - dividerH) * 0.5f
-                    val itemCount = items.size
-                    onDrawBehind {
-                        if (itemCount > 1 && slotWidthPx > 4f) {
-                            val step = slotWidthPx + gapPx
-                            val indicatorCenterX = indicatorXPxState.value + slotWidthPx * 0.5f
-                            for (idx in 0 until itemCount - 1) {
-                                val dividerX = slotWidthPx * (idx + 1) + gapPx * idx + (gapPx - dividerW) * 0.5f
-                                val distRatio = (kotlin.math.abs(dividerX - indicatorCenterX) / (slotWidthPx * 0.92f)).coerceIn(0f, 1f)
-                                val fadeAlpha = ((distRatio - 0.52f) / 0.48f).coerceIn(0f, 1f) * 0.14f
-                                if (fadeAlpha > 0.005f) {
-                                    drawRect(
-                                        color = HighlightWhite.copy(alpha = fadeAlpha),
-                                        topLeft = Offset(dividerX, dividerTop),
-                                        size = Size(dividerW, dividerH)
-                                    )
+        ) {
+            val slotWidthDp = ((maxWidth - gap * (items.size - 1)) / items.size.toFloat()).coerceAtLeast(0.dp)
+            val slotWidthPx = with(density) { slotWidthDp.toPx() }
+            val targetIndicatorXPx = (slotWidthPx + gapPx) * selectedIndex
+
+            LaunchedEffect(selectedIndex, slotWidthPx, reducedMotion) {
+                if (slotWidthPx <= 0f) return@LaunchedEffect
+                if (!initializedTrack || lastSelectedIndex == selectedIndex) {
+                    indicatorXPxAnim.snapTo(targetIndicatorXPx)
+                    initializedTrack = true
+                    lastSelectedIndex = selectedIndex
+                } else {
+                    lastSelectedIndex = selectedIndex
+                    val spec = if (reducedMotion) {
+                        tween<Float>(80)
+                    } else {
+                        spring(dampingRatio = 0.82f, stiffness = 430f)
+                    }
+                    indicatorXPxAnim.animateTo(targetIndicatorXPx, spec)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val dividerW = 1.dp.toPx()
+                        val dividerH = (if (compact) 13.dp else 16.dp).toPx()
+                        val dividerTop = (size.height - dividerH) * 0.5f
+                        val itemCount = items.size
+                        onDrawBehind {
+                            if (itemCount > 1 && slotWidthPx > 4f) {
+                                val indicatorCenterX = indicatorXPxAnim.value + slotWidthPx * 0.5f
+                                for (idx in 0 until itemCount - 1) {
+                                    val dividerX = slotWidthPx * (idx + 1) + gapPx * idx + (gapPx - dividerW) * 0.5f
+                                    val distRatio = (kotlin.math.abs(dividerX - indicatorCenterX) / (slotWidthPx * 0.92f)).coerceIn(0f, 1f)
+                                    val fadeAlpha = ((distRatio - 0.52f) / 0.48f).coerceIn(0f, 1f) * 0.14f
+                                    if (fadeAlpha > 0.005f) {
+                                        drawRect(
+                                            color = HighlightWhite.copy(alpha = fadeAlpha),
+                                            topLeft = Offset(dividerX, dividerTop),
+                                            size = Size(dividerW, dividerH)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
-        ) {
-            // Integrated concentric sliding glass indicator (zero-recomposition translationX)
-            if (slotWidthPx > 1f) {
-                val slotWidthDp = with(density) { slotWidthPx.toDp() }
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            translationX = indicatorXPxState.value
-                        }
-                        .width(slotWidthDp)
-                        .height(segmentHeight)
-                        .clip(innerShape)
-                        .drawWithCache {
-                            val w = size.width
-                            val h = size.height
-                            if (w <= 1f || h <= 1f) {
-                                return@drawWithCache onDrawBehind {}
-                            }
-                            val rPx = min(innerRadius.toPx(), min(w, h) * 0.5f)
-                            val cr = CornerRadius(rPx, rPx)
-                            val fillBrush = Brush.verticalGradient(
-                                colors = listOf(Color(0xBD4B0716), Color(0xC9210209))
-                            )
-                            val topGlintBrush = Brush.verticalGradient(
-                                colors = listOf(HighlightWhite.copy(alpha = 0.14f), Color.Transparent),
-                                startY = 0f,
-                                endY = (h * 0.46f).coerceAtLeast(1f)
-                            )
-                            val innerChromaticBrush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    ChromaticCyanEdge.copy(alpha = 0.24f),
-                                    RootLightRed.copy(alpha = 0.34f),
-                                    Color.Transparent
-                                )
-                            )
-                            val rimBrush = Brush.verticalGradient(
-                                colors = listOf(
-                                    HighlightWhite.copy(alpha = 0.36f),
-                                    RootLightRed.copy(alpha = 0.72f),
-                                    LiveRed.copy(alpha = 0.58f)
-                                )
-                            )
-                            val rimStroke = Stroke(width = 0.75.dp.toPx())
-                            val innerInset = 1.dp.toPx()
-                            val innerCr = CornerRadius((rPx - innerInset).coerceAtLeast(1f), (rPx - innerInset).coerceAtLeast(1f))
-                            onDrawBehind {
-                                drawRoundRect(brush = fillBrush, cornerRadius = cr)
-                                drawRoundRect(brush = topGlintBrush, cornerRadius = cr)
-                                drawRoundRect(
-                                    brush = innerChromaticBrush,
-                                    topLeft = Offset(innerInset, innerInset),
-                                    size = Size((w - innerInset * 2f).coerceAtLeast(1f), (h - innerInset * 2f).coerceAtLeast(1f)),
-                                    cornerRadius = innerCr,
-                                    style = rimStroke
-                                )
-                                drawRoundRect(brush = rimBrush, cornerRadius = cr, style = rimStroke)
-                            }
-                        }
-                )
-            }
-
-            // Tab touch segments strictly matching track height & spacing
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(segmentHeight),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                items.forEach { item ->
-                    val isSelected = item == selectedItem
-                    val visualState = rememberVisualHapticState(
-                        pressedScale = 0.96f,
-                        pressedIconScale = 0.94f,
-                        jumpHeightDp = 1.8f,
-                        jumpExpandScale = 1.018f
-                    )
-                    val textColor by animateColorAsState(
-                        targetValue = if (isSelected) HighlightWhite else Color(0xFFB6B6C2),
-                        animationSpec = if (reducedMotion) tween(80) else OscMotion.colorTween(180),
-                        label = "SegmentLabelColor"
-                    )
-
+                // Integrated concentric sliding glass indicator (zero-recomposition translationX)
+                if (slotWidthDp > 1.dp) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .liquidGlassJumpTransform(visualState)
-                            .testTag(testTagProvider(item))
+                            .graphicsLayer {
+                                translationX = indicatorXPxAnim.value
+                            }
+                            .width(slotWidthDp)
+                            .height(segmentHeight)
                             .clip(innerShape)
                             .drawWithCache {
                                 val w = size.width
@@ -780,72 +697,152 @@ fun <T> LiquidGlassSegmentedControl(
                                 }
                                 val rPx = min(innerRadius.toPx(), min(w, h) * 0.5f)
                                 val cr = CornerRadius(rPx, rPx)
-                                val touchBrush = Brush.radialGradient(
+                                val fillBrush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xBD4B0716), Color(0xC9210209))
+                                )
+                                val topGlintBrush = Brush.verticalGradient(
+                                    colors = listOf(HighlightWhite.copy(alpha = 0.14f), Color.Transparent),
+                                    startY = 0f,
+                                    endY = (h * 0.46f).coerceAtLeast(1f)
+                                )
+                                val innerChromaticBrush = Brush.horizontalGradient(
                                     colors = listOf(
+                                        Color.Transparent,
+                                        ChromaticCyanEdge.copy(alpha = 0.24f),
                                         RootLightRed.copy(alpha = 0.34f),
-                                        LiveRed.copy(alpha = 0.16f),
                                         Color.Transparent
-                                    ),
-                                    center = Offset(w * 0.5f, h * 0.38f),
-                                    radius = (w * 0.68f).coerceAtLeast(1f)
+                                    )
                                 )
-                                val pressRimBrush = Brush.verticalGradient(
-                                    listOf(RootLightRed.copy(alpha = 0.72f), LiveRed.copy(alpha = 0.45f))
+                                val rimBrush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        HighlightWhite.copy(alpha = 0.34f),
+                                        RootLightRed.copy(alpha = 0.68f),
+                                        LiveRed.copy(alpha = 0.52f)
+                                    )
                                 )
-                                val pressStroke = Stroke(width = 0.8.dp.toPx())
+                                val rimStroke = Stroke(width = 0.75.dp.toPx())
+                                val innerInset = 1.dp.toPx()
+                                val innerCr = CornerRadius((rPx - innerInset).coerceAtLeast(1f), (rPx - innerInset).coerceAtLeast(1f))
                                 onDrawBehind {
-                                    val pressGlow = visualState.highlightFactor
-                                    if (pressGlow > 0.01f) {
-                                        drawRoundRect(
-                                            brush = touchBrush,
-                                            alpha = pressGlow.coerceIn(0f, 1f),
-                                            cornerRadius = cr
-                                        )
-                                        drawRoundRect(
-                                            brush = pressRimBrush,
-                                            alpha = (pressGlow * 0.78f).coerceIn(0f, 1f),
-                                            cornerRadius = cr,
-                                            style = pressStroke
-                                        )
-                                    }
+                                    drawRoundRect(brush = fillBrush, cornerRadius = cr)
+                                    drawRoundRect(brush = topGlintBrush, cornerRadius = cr)
+                                    drawRoundRect(
+                                        brush = innerChromaticBrush,
+                                        topLeft = Offset(innerInset, innerInset),
+                                        size = Size((w - innerInset * 2f).coerceAtLeast(1f), (h - innerInset * 2f).coerceAtLeast(1f)),
+                                        cornerRadius = innerCr,
+                                        style = rimStroke
+                                    )
+                                    drawRoundRect(brush = rimBrush, cornerRadius = cr, style = rimStroke)
                                 }
                             }
-                            .liquidGlassPulseOverlay(
-                                visualState = visualState,
-                                cornerRadius = innerRadius,
-                                pulseColor = RootLightRed
-                            )
-                            .liquidGlassClickable(
-                                interactionSource = visualState.interactionSource,
-                                indication = ripple(color = RootLightRed),
-                                role = Role.Tab,
-                                tapHapticType = HapticEventType.SELECTION,
-                                visualState = visualState,
-                                onClick = { onSelect(item) }
-                            )
-                            .padding(horizontal = if (compact) 6.dp else 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = labelProvider(item),
-                            style = OscTextStyles.MicroLabel.copy(
-                                fontSize = when {
-                                    metrics.isVeryNarrowWidth -> 9.sp
-                                    compact -> 10.sp
-                                    else -> OscTextStyles.MicroLabel.fontSize
-                                },
-                                letterSpacing = if (compact) 0.8.sp else 1.0.sp
-                            ),
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = textColor,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = visualState.iconScale
-                                scaleY = visualState.iconScale
-                            }
+                    )
+                }
+
+                // Tab touch segments strictly matching track height & spacing
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(segmentHeight),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items.forEach { item ->
+                        val isSelected = item == selectedItem
+                        val visualState = rememberVisualHapticState(
+                            pressedScale = 0.96f,
+                            pressedIconScale = 0.94f,
+                            jumpHeightDp = 1.8f,
+                            jumpExpandScale = 1.018f
                         )
+                        val textColor by animateColorAsState(
+                            targetValue = if (isSelected) HighlightWhite else Color(0xFFB6B6C2),
+                            animationSpec = if (reducedMotion) tween(80) else OscMotion.colorTween(180),
+                            label = "SegmentLabelColor"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .liquidGlassJumpTransform(visualState)
+                                .testTag(testTagProvider(item))
+                                .clip(innerShape)
+                                .drawWithCache {
+                                    val w = size.width
+                                    val h = size.height
+                                    if (w <= 1f || h <= 1f) {
+                                        return@drawWithCache onDrawBehind {}
+                                    }
+                                    val rPx = min(innerRadius.toPx(), min(w, h) * 0.5f)
+                                    val cr = CornerRadius(rPx, rPx)
+                                    val touchBrush = Brush.radialGradient(
+                                        colors = listOf(
+                                            RootLightRed.copy(alpha = 0.34f),
+                                            LiveRed.copy(alpha = 0.16f),
+                                            Color.Transparent
+                                        ),
+                                        center = Offset(w * 0.5f, h * 0.38f),
+                                        radius = (w * 0.68f).coerceAtLeast(1f)
+                                    )
+                                    val pressRimBrush = Brush.verticalGradient(
+                                        listOf(RootLightRed.copy(alpha = 0.72f), LiveRed.copy(alpha = 0.45f))
+                                    )
+                                    val pressStroke = Stroke(width = 0.8.dp.toPx())
+                                    onDrawBehind {
+                                        val pressGlow = visualState.highlightFactor
+                                        if (pressGlow > 0.01f) {
+                                            drawRoundRect(
+                                                brush = touchBrush,
+                                                alpha = pressGlow.coerceIn(0f, 1f),
+                                                cornerRadius = cr
+                                            )
+                                            drawRoundRect(
+                                                brush = pressRimBrush,
+                                                alpha = (pressGlow * 0.78f).coerceIn(0f, 1f),
+                                                cornerRadius = cr,
+                                                style = pressStroke
+                                            )
+                                        }
+                                    }
+                                }
+                                .liquidGlassPulseOverlay(
+                                    visualState = visualState,
+                                    cornerRadius = innerRadius,
+                                    pulseColor = RootLightRed
+                                )
+                                .liquidGlassClickable(
+                                    interactionSource = visualState.interactionSource,
+                                    indication = ripple(color = RootLightRed),
+                                    role = Role.Tab,
+                                    tapHapticType = HapticEventType.SELECTION,
+                                    visualState = visualState,
+                                    onClick = { onSelect(item) }
+                                )
+                                .padding(horizontal = if (compact) 6.dp else 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = labelProvider(item),
+                                style = OscTextStyles.MicroLabel.copy(
+                                    fontSize = when {
+                                        metrics.isVeryNarrowWidth -> 9.sp
+                                        compact -> 10.sp
+                                        else -> OscTextStyles.MicroLabel.fontSize
+                                    },
+                                    letterSpacing = if (compact) 0.8.sp else 1.0.sp
+                                ),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = textColor,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = visualState.iconScale
+                                    scaleY = visualState.iconScale
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1087,12 +1084,6 @@ fun LiquidCircularIconButton(
         Box(
             modifier = Modifier
                 .size(diameter)
-                .shadow(
-                    elevation = 7.dp,
-                    shape = CircleShape,
-                    ambientColor = AmoledBlack,
-                    spotColor = LiveRed.copy(alpha = 0.36f)
-                )
                 .clip(CircleShape)
                 .drawWithCache {
                     val w = size.width
@@ -1264,18 +1255,6 @@ fun HeaderHistoryButton(
         badgeCount = count,
         testTagName = testTagName
     ) { visualState ->
-        val rewindTilt = remember { Animatable(0f) }
-        val isPressed = visualState.isPressedState
-        LaunchedEffect(isPressed, visualState.reducedMotion) {
-            if (visualState.reducedMotion) {
-                rewindTilt.snapTo(0f)
-            } else {
-                rewindTilt.animateTo(
-                    targetValue = if (isPressed) -20f else 0f,
-                    animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
-                )
-            }
-        }
         Icon(
             imageVector = Icons.Default.History,
             contentDescription = "Open Firing History ($count)",
@@ -1285,7 +1264,11 @@ fun HeaderHistoryButton(
                 .graphicsLayer {
                     scaleX = visualState.iconScale
                     scaleY = visualState.iconScale
-                    rotationZ = rewindTilt.value
+                    rotationZ = if (visualState.reducedMotion) {
+                        0f
+                    } else {
+                        -20f * visualState.highlightFactor.coerceIn(0f, 1f)
+                    }
                 }
         )
     }
@@ -1344,19 +1327,13 @@ fun LiquidGlassWell(
         label = "WellLabelColor"
     )
 
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = modifier
             .heightIn(min = if (metrics.isCompactHeight) 50.dp else 58.dp)
             .minimumInteractiveComponentSize()
             .liquidGlassJumpTransform(visualState)
-            .shadow(
-                elevation = if (isActive) 8.dp else 2.dp,
-                shape = shape,
-                ambientColor = AmoledBlack,
-                spotColor = if (isActive) LiveRed.copy(alpha = 0.45f) else AmoledBlack
-            )
             .clip(shape)
             .drawWithCache {
                 val w = size.width
@@ -1364,7 +1341,7 @@ fun LiquidGlassWell(
                 if (w <= 1f || h <= 1f) {
                     return@drawWithCache onDrawBehind {}
                 }
-                val r = 14.dp.toPx()
+                val r = 18.dp.toPx()
                 val corner = CornerRadius(r, r)
                 val baseWellBrush = Brush.verticalGradient(
                     colors = listOf(Color(0xEB040406), Color(0xDF09090D), Color(0xD4101016))
@@ -1469,7 +1446,7 @@ fun LiquidGlassWell(
             }
             .liquidGlassPulseOverlay(
                 visualState = visualState,
-                cornerRadius = 14.dp,
+                cornerRadius = 18.dp,
                 pulseColor = RootLightRed
             )
             .liquidGlassClickable(
