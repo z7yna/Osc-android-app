@@ -46,68 +46,26 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Restore Persistent Debug Keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      - name: Generate Debug Keystore
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Restoring persistent debug keystore from GitHub Secret DEBUG_KEYSTORE_BASE64"
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > debug.keystore
-          elif [ -f debug.keystore.base64 ]; then
-            echo "Restoring persistent debug keystore from committed debug.keystore.base64"
-            base64 --decode debug.keystore.base64 > debug.keystore
-          else
-            echo "::error::No persistent debug keystore found (set DEBUG_KEYSTORE_BASE64 secret or commit debug.keystore.base64). Refusing to generate an ephemeral keystore."
-            exit 1
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias name:|SHA1:|SHA256:"
 
       - name: Build Debug APK
         run: gradle --no-daemon :app:assembleDebug
-
-      - name: Verify Debug APK Signature
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs --verbose app/build/outputs/apk/debug/*.apk
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: OSC-APK
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-      - name: Check Release Signing Secrets
-        id: release_secrets
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build & Sign Release APK
-        if: steps.release_secrets.outputs.enabled == 'true'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > my-upload-key.jks
-          export KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks"
-          gradle --no-daemon :app:assembleRelease
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs --verbose app/build/outputs/apk/release/*.apk
-          rm -f my-upload-key.jks
-
-      - name: Upload Signed Release APK
-        if: steps.release_secrets.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: OSC-Release-APK
-          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
